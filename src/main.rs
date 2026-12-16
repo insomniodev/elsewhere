@@ -130,7 +130,7 @@ fn main() {
             let settings = settings::load();
             let bounds = bounds(settings.as_ref().ok(), cx);
             let system_frame = settings.as_ref().is_ok_and(|s| s.system_frame);
-            cx.open_window(
+            let window = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(MIN_SIZE),
@@ -154,8 +154,9 @@ fn main() {
                     ..Default::default()
                 },
                 |window, cx| cx.new(|cx| app::Elsewhere::new(settings, window, cx)),
-            )
-            .expect("failed to open window");
+            );
+            cx.spawn(async move |_| window.await.expect("failed to open window"))
+                .detach();
             cx.activate(true);
         });
 }

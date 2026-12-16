@@ -53,8 +53,8 @@ SOFTWARE.
 ## gpui
 
 `src/app/text_input.rs` is adapted from `crates/gpui/examples/input.rs` in
-[Zed](https://github.com/zed-industries/zed), licensed under the Apache License
-2.0. Changes from the original are marked by the file's header and history.
+[gpui](https://github.com/zed-industries/gpui), licensed under the Apache
+License 2.0. Changes from the original are marked by the file's header and history.
 
 ```
 Copyright 2022 - 2025 Zed Industries, Inc.

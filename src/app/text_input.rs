@@ -1,9 +1,10 @@
 //! Single-line text input, themed and trimmed to what the search field and
 //! the row's time editor use. Based on the vendored module that was
 //! `src/vendor/text_input.rs`, itself adapted from gpui's
-//! `examples/input.rs` at Zed commit 27bbbc1c. gpui has no built-in text
-//! input; this implements `EntityInputHandler` (IME support) plus a custom
-//! `Element` that shapes and paints the line.
+//! `crates/gpui/examples/input.rs` (github.com/zed-industries/gpui; taken
+//! when gpui lived in Zed's repo, commit 27bbbc1c). gpui has no built-in
+//! text input; this implements `EntityInputHandler` (IME support) plus a
+//! custom `Element` that shapes and paints the line.
 
 use std::ops::Range;
 
