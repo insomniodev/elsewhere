@@ -523,6 +523,11 @@ impl Render for Elsewhere {
         if !dragging {
             self.drag = None;
         }
+        // Rows off screen never see the pointer leave, so the hover goes with
+        // the list.
+        if self.page.is_some() || self.view != View::List {
+            self.hovered = None;
+        }
 
         // One reading for the whole pass, so the rows agree.
         let now = self.shown();
