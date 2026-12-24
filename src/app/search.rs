@@ -31,6 +31,10 @@ const ROW: Pixels = px(32.);
 /// shares, for the two to stand on one baseline. gpui knows of none to align.
 const DROP: Pixels = px(1.);
 
+/// What the panel's rows leave of the window's height: the panel's top under
+/// the title bar and the field, and its own border and padding.
+const AROUND: Pixels = px(94.);
+
 pub(super) struct SearchPicker {
     input: Entity<TextInput>,
     index: Rc<SearchIndex>,
@@ -78,7 +82,7 @@ impl SearchPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| TextInput::new("a place or a time…", cx));
+        let input = cx.new(|cx| TextInput::new("a place or a time…", cx).pad_x(px(12.)));
         window.focus(&input.focus_handle(cx), cx);
         cx.observe(&input, Self::search).detach();
         // Tabbing away would leave the panel over the rows it moved to.
@@ -423,7 +427,7 @@ impl Render for SearchPicker {
                                 .flex()
                                 .flex_col()
                                 .gap_0p5()
-                                .max_h(window.viewport_size().height - px(80.))
+                                .max_h(window.viewport_size().height - AROUND)
                                 .overflow_y_scroll()
                                 .track_scroll(&self.scroll)
                                 .children(self.missed().then(|| self.render_missed()))

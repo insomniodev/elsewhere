@@ -24,6 +24,9 @@ pub(crate) struct Palette {
     pub(crate) surface_strong: u32,
     /// Text that steps back; the dimmest tier that clears 4.5:1 on `bg`.
     pub(crate) text_faint: u32,
+    /// What an empty field asks for: `text_faint`, but on dark, where the
+    /// field's `surface` would drop that below 4.5:1, a little lighter.
+    pub(crate) placeholder: u32,
     pub(crate) text_muted: u32,
     pub(crate) text: u32,
     /// The hours along the map's foot: `text_faint`, but on light, where the
@@ -62,6 +65,7 @@ pub(crate) const DARK: Palette = Palette {
     zone_line: 0x2c313a,
     surface_strong: 0x3e4452,
     text_faint: 0x828997,
+    placeholder: 0x8b92a0,
     text_muted: 0xabb2bf,
     text: 0xd7dae0,
     zone_hour: 0x828997,
@@ -93,6 +97,7 @@ pub(crate) const LIGHT: Palette = Palette {
     zone_line: 0xc4ccd8,
     surface_strong: 0xb9c2cf,
     text_faint: 0x5c6472,
+    placeholder: 0x5c6472,
     text_muted: 0x3f4755,
     text: 0x1e242e,
     zone_hour: 0x4f5765,

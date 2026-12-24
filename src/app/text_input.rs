@@ -55,7 +55,7 @@ pub(crate) fn register_key_bindings(cx: &mut App) {
     ]);
 }
 
-/// Either side of the text, and above and below it unless `sized` says less.
+/// Around the text, unless `pad_x` or `sized` says otherwise.
 pub(crate) const PAD: Pixels = px(6.);
 
 pub(crate) struct TextInput {
@@ -69,6 +69,7 @@ pub(crate) struct TextInput {
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
     line: Pixels,
+    pad_x: Pixels,
     pad_y: Pixels,
 }
 
@@ -85,6 +86,7 @@ impl TextInput {
             last_bounds: None,
             is_selecting: false,
             line: px(24.),
+            pad_x: PAD,
             pad_y: PAD,
         }
     }
@@ -94,6 +96,12 @@ impl TextInput {
     pub(crate) fn sized(mut self, line: Pixels, pad_y: Pixels) -> Self {
         self.line = line;
         self.pad_y = pad_y;
+        self
+    }
+
+    /// The padding either side of the text, for a field that stands on its own.
+    pub(crate) fn pad_x(mut self, pad_x: Pixels) -> Self {
+        self.pad_x = pad_x;
         self
     }
 
@@ -565,7 +573,7 @@ impl Element for TextElement {
         let (display_text, text_color) = if content.is_empty() {
             (
                 input.placeholder.clone(),
-                rgb(theme::palette().text_faint).into(),
+                rgb(theme::palette().placeholder).into(),
             )
         } else {
             (content, style.color)
@@ -723,7 +731,7 @@ impl Render for TextInput {
                 div()
                     .h(self.line + self.pad_y * 2.)
                     .w_full()
-                    .px(PAD)
+                    .px(self.pad_x)
                     .py(self.pad_y)
                     .child(TextElement { input: cx.entity() }),
             )
