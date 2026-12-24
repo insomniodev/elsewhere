@@ -1,8 +1,9 @@
-//! When the people of a place are awake, over the day around the shown
-//! moment. Kept gpui-free so it can be tested.
+//! When the people of a place are awake, and how many places are at once, over
+//! the day around the shown moment. Kept gpui-free so it can be tested.
 
 use std::ops::Range;
 
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Span, Timestamp};
 
@@ -22,6 +23,39 @@ pub const MOMENT: f32 = BEFORE as f32 / HOURS as f32;
 pub fn is_awake(zone: &TimeZone, at: Timestamp) -> bool {
     (WAKES..SLEEPS).contains(&zone.to_datetime(at).hour())
 }
+
+/// How many of `places` are awake. One whose zone is unknown (`None`) never is:
+/// nobody can say so, and a count that guessed would promise a time to meet.
+/// It is still one of the places, so the count falls short of them all.
+pub fn count(places: &[Option<&TimeZone>], at: Timestamp) -> usize {
+    places
+        .iter()
+        .flatten()
+        .filter(|zone| is_awake(zone, at))
+        .count()
+}
+
+/// A stretch of the window through which as many places are awake.
+#[derive(Debug, PartialEq)]
+pub struct Stretch {
+    /// As fractions of the window's width.
+    pub span: Range<f32>,
+    pub awake: usize,
+    /// Whether no other stretch has more: the best the window offers.
+    pub most: bool,
+}
+
+/// What the window's axis says at a point.
+#[derive(Debug, PartialEq)]
+pub enum Mark {
+    /// The clock reads this hour, on the dot.
+    Hour(i8),
+    /// The date becomes this one.
+    Day(Date),
+}
+
+/// Hours between the axis' marks.
+const EVERY: usize = 3;
 
 /// The 24 hours around the shown moment. The same instants for every place,
 /// so their strips line up and one under another reads as the same time.
@@ -56,6 +90,83 @@ impl Window {
             .collect()
     }
 
+    /// The window cut wherever the count of `places` awake changes, end to
+    /// end. Counted as `count` does. One place turning in as another wakes
+    /// changes nothing.
+    pub fn stretches(&self, places: &[Option<&TimeZone>]) -> Vec<Stretch> {
+        let mut turns: Vec<(f32, isize)> = places
+            .iter()
+            .flatten()
+            .flat_map(|zone| self.awake(zone))
+            .flat_map(|span| [(span.start, 1), (span.end, -1)])
+            // Closes the last stretch.
+            .chain([(1., 0)])
+            .collect();
+        turns.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        let mut stretches: Vec<Stretch> = Vec::new();
+        let (mut from, mut awake) = (0., 0_usize);
+        for (at, turn) in turns {
+            if at > from {
+                match stretches.last_mut() {
+                    Some(last) if last.awake == awake => last.span.end = at,
+                    _ => stretches.push(Stretch {
+                        span: from..at,
+                        awake,
+                        most: false,
+                    }),
+                }
+                from = at;
+            }
+            // Never below none: a place only turns in after it woke.
+            awake = awake.saturating_add_signed(turn);
+        }
+        let most = stretches.iter().map(|stretch| stretch.awake).max();
+        for stretch in &mut stretches {
+            stretch.most = Some(stretch.awake) == most;
+        }
+        stretches
+    }
+
+    /// The marks of an axis in `zone`'s clock, as fractions of the window's
+    /// width, earliest first: every third hour, and each date as it begins. A
+    /// date stands in for its own first two hours, 00 and 03, whose room its
+    /// name takes.
+    ///
+    /// Looked up on the clock, so they fall where it reads the hour whatever
+    /// its offset. An hour the clocks skip has no mark, and one they repeat
+    /// has it the first time round.
+    pub fn axis(&self, zone: &TimeZone) -> Vec<(f32, Mark)> {
+        let inside = |at: Timestamp| Some(self.fraction(at)).filter(|x| (0. ..1.).contains(x));
+        zone.to_datetime(self.start)
+            .date()
+            .series(Span::new().days(1))
+            // A date an hour short can begin and end inside the window.
+            .take(3)
+            .flat_map(|date| {
+                // Not always midnight, which some zones' clocks skip; the
+                // date is then the first instant after. A date skipped whole
+                // resolves into the next.
+                let begins = zone
+                    .to_timestamp(date.at(0, 0, 0, 0))
+                    .ok()
+                    .filter(|at| zone.to_datetime(*at).date() == date)
+                    .and_then(inside);
+                let first = if begins.is_some() { 6 } else { 0 };
+                let hours = (first..24).step_by(EVERY).filter_map(move |hour| {
+                    let wall = date.at(hour, 0, 0, 0);
+                    let at = zone.to_timestamp(wall).ok()?;
+                    let reads = zone.to_datetime(at) == wall;
+                    Some((inside(at).filter(|_| reads)?, Mark::Hour(hour)))
+                });
+                begins
+                    .map(|x| (x, Mark::Day(date)))
+                    .into_iter()
+                    .chain(hours)
+            })
+            .collect()
+    }
+
     /// Outside 0 to 1 for an instant outside the window.
     fn fraction(&self, at: Timestamp) -> f32 {
         let elapsed = at.duration_since(self.start).as_secs_f64();
@@ -75,14 +186,57 @@ mod tests {
         TimeZone::get(name).expect("a zone this machine knows")
     }
 
-    /// The awake spans as minutes into the window, of its 1440.
+    /// A fraction of the window as minutes into it, of its 1440.
+    fn minutes(fraction: f32) -> i32 {
+        (fraction * 1440.).round() as i32
+    }
+
+    /// The awake spans as minutes into the window.
     fn awake(moment: &str, name: &str) -> Vec<(i32, i32)> {
-        let minutes = |fraction: f32| (fraction * 1440.).round() as i32;
         Window::around(at(moment))
             .awake(&zone(name))
             .into_iter()
             .map(|span| (minutes(span.start), minutes(span.end)))
             .collect()
+    }
+
+    /// Each stretch as the minutes it runs between, how many are awake, and
+    /// whether it is the best there is.
+    fn stretches(moment: &str, places: &[Option<&TimeZone>]) -> Vec<(i32, i32, usize, bool)> {
+        Window::around(at(moment))
+            .stretches(places)
+            .into_iter()
+            .map(|Stretch { span, awake, most }| {
+                (minutes(span.start), minutes(span.end), awake, most)
+            })
+            .collect()
+    }
+
+    /// The axis as "minutes in: label".
+    fn axis(moment: &str, name: &str) -> Vec<String> {
+        Window::around(at(moment))
+            .axis(&zone(name))
+            .into_iter()
+            .map(|(x, mark)| match mark {
+                Mark::Hour(hour) => format!("{}: {hour:02}", minutes(x)),
+                Mark::Day(date) => format!("{}: {date}", minutes(x)),
+            })
+            .collect()
+    }
+
+    /// Here in Guayaquil, New York, São Paulo, Berlin, New Delhi, Tokyo and
+    /// Sydney, all in December.
+    fn seven() -> [TimeZone; 7] {
+        [
+            "America/Guayaquil",
+            "America/New_York",
+            "America/Sao_Paulo",
+            "Europe/Berlin",
+            "Asia/Kolkata",
+            "Asia/Tokyo",
+            "Australia/Sydney",
+        ]
+        .map(zone)
     }
 
     #[test]
@@ -187,5 +341,198 @@ mod tests {
                 assert_eq!(lit, is_awake(&zone, moment), "{name} at {moment}");
             }
         }
+    }
+
+    #[test]
+    fn the_stretches_split_the_window_where_the_count_changes() {
+        // 09:41 in New York: from 03:41 there and 09:41 in Berlin.
+        let zones = seven();
+        assert_eq!(
+            stretches("2026-12-08T14:41:00Z", &zones.each_ref().map(Some)),
+            [
+                // Berlin, New Delhi, Tokyo and Sydney. 139 minutes in, Sydney
+                // turns in as São Paulo wakes, and four stay four.
+                (0, 259, 4, false),
+                // Guayaquil and New York wake, and Tokyo has turned in.
+                (259, 469, 5, true),
+                (469, 859, 4, false),
+                (859, 979, 5, true),
+                (979, 1069, 4, false),
+                (1069, 1099, 5, true),
+                (1099, 1339, 3, false),
+                (1339, 1440, 4, false),
+            ]
+        );
+        assert_eq!(
+            count(&zones.each_ref().map(Some), at("2026-12-08T14:41:00Z")),
+            5
+        );
+    }
+
+    #[test]
+    fn a_night_with_nobody_up_is_a_stretch_of_none() {
+        let tokyo = zone("Asia/Tokyo");
+        assert_eq!(
+            stretches("2026-12-07T23:00:00Z", &[Some(&tokyo)]),
+            [
+                (0, 360, 0, false),
+                (360, 360 + 14 * 60, 1, true),
+                (360 + 14 * 60, 1440, 0, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_place_whose_zone_is_unknown_is_never_counted_awake() {
+        let tokyo = zone("Asia/Tokyo");
+        let places = [Some(&tokyo), None];
+        let noon = "2026-12-08T03:00:00Z";
+        assert_eq!(count(&places, at(noon)), 1);
+        // The other place's best is still the best there is.
+        assert_eq!(
+            stretches(noon, &places),
+            [
+                (0, 120, 0, false),
+                (120, 960, 1, true),
+                (960, 1440, 0, false)
+            ]
+        );
+        assert_eq!(count(&[None], at(noon)), 0);
+        assert_eq!(stretches(noon, &[None]), [(0, 1440, 0, true)]);
+    }
+
+    #[test]
+    fn the_stretch_at_the_moment_agrees_with_the_count() {
+        // Every quarter hour around a change of clocks in two of the zones.
+        let quarter = SignedDuration::from_mins(15);
+        let zones = seven();
+        let places = zones.each_ref().map(Some);
+        for from in ["2026-03-07T00:00:00Z", "2026-10-31T00:00:00Z"] {
+            for i in 0..3 * 24 * 4 {
+                let moment = at(from) + quarter * i;
+                let stretches = Window::around(moment).stretches(&places);
+                let here = stretches
+                    .iter()
+                    .find(|stretch| stretch.span.contains(&MOMENT))
+                    .expect("a stretch at the moment");
+                assert_eq!(here.awake, count(&places, moment), "{moment}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_axis_marks_every_third_hour_and_the_date() {
+        // 09:41 in Guayaquil. The date stands in for 00 and 03.
+        assert_eq!(
+            axis("2026-12-08T14:41:00Z", "America/Guayaquil"),
+            [
+                "139: 06",
+                "319: 09",
+                "499: 12",
+                "679: 15",
+                "859: 18",
+                "1039: 21",
+                "1219: 2026-12-09",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_half_hour_zones_marks_fall_on_its_own_hours() {
+        // 20:11 in New Delhi: from 14:11, where the other clocks' marks would
+        // be half an hour out.
+        assert_eq!(
+            axis("2026-12-08T14:41:00Z", "Asia/Kolkata"),
+            [
+                "49: 15",
+                "229: 18",
+                "409: 21",
+                "589: 2026-12-09",
+                "949: 06",
+                "1129: 09",
+                "1309: 12",
+            ]
+        );
+    }
+
+    #[test]
+    fn three_am_is_marked_when_its_midnight_is_out_of_the_window() {
+        // From 00:30 in Tokyo.
+        assert_eq!(
+            axis("2026-12-07T21:30:00Z", "Asia/Tokyo"),
+            [
+                "150: 03",
+                "330: 06",
+                "510: 09",
+                "690: 12",
+                "870: 15",
+                "1050: 18",
+                "1230: 21",
+                "1410: 2026-12-09",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_window_opening_on_a_mark_has_it_and_closing_on_one_does_not() {
+        // From midnight in Tokyo to midnight.
+        let marks = axis("2026-12-07T21:00:00Z", "Asia/Tokyo");
+        assert_eq!(marks[0], "0: 2026-12-08");
+        assert_eq!(marks.last().map(String::as_str), Some("1260: 21"));
+    }
+
+    #[test]
+    fn a_short_day_brings_the_marks_after_it_forward() {
+        // From 23:30 in New York on the eve of 2026-03-08, a day of 23 hours:
+        // midnight to six is five of them, and the next date begins too.
+        assert_eq!(
+            axis("2026-03-08T10:30:00Z", "America/New_York"),
+            [
+                "30: 2026-03-08",
+                "330: 06",
+                "510: 09",
+                "690: 12",
+                "870: 15",
+                "1050: 18",
+                "1230: 21",
+                "1410: 2026-03-09",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_hour_the_clocks_skip_has_no_mark() {
+        // Kyiv's clocks go from 03:00 to 04:00 on 2026-03-29. From 01:00.
+        assert_eq!(
+            axis("2026-03-29T05:00:00Z", "Europe/Kyiv")[..2],
+            ["240: 06", "420: 09"]
+        );
+    }
+
+    #[test]
+    fn an_hour_the_clocks_repeat_is_marked_once() {
+        // And back from 04:00 to 03:00 on 2026-10-25. From 02:00.
+        assert_eq!(
+            axis("2026-10-25T05:00:00Z", "Europe/Kyiv")[..3],
+            ["60: 03", "300: 06", "480: 09"]
+        );
+    }
+
+    #[test]
+    fn a_date_whose_midnight_is_skipped_begins_when_the_clocks_do() {
+        // Beirut's go from 00:00 to 01:00 on 2026-03-29. From 22:00.
+        assert_eq!(
+            axis("2026-03-29T02:00:00Z", "Asia/Beirut")[..2],
+            ["120: 2026-03-29", "420: 06"]
+        );
+    }
+
+    #[test]
+    fn a_date_a_zone_skipped_has_no_line() {
+        // Samoa again, from 9 pm on the 29th.
+        assert_eq!(
+            axis("2011-12-30T13:00:00Z", "Pacific/Apia")[..3],
+            ["0: 21", "180: 2011-12-31", "540: 06"]
+        );
     }
 }

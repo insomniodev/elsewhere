@@ -12,10 +12,10 @@ use gpui::{
 };
 use jiff::Zoned;
 
-use super::footer::{BANNER_HEIGHT, FOOTER_HEIGHT};
+use super::footer::FOOTER_HEIGHT;
 use super::here::hint_over;
 use super::scrollbar::scrollbar;
-use super::{Elsewhere, GAP, PAD_BOTTOM};
+use super::{Elsewhere, GAP, PAD_BOTTOM, time_bar};
 use crate::clock;
 use crate::geo::{self, LonLat};
 use crate::theme;
@@ -46,8 +46,8 @@ const NOTCH_PIXELS: f32 = 40.0;
 /// gpui reports a wheel's click as three lines, as desktops scroll text.
 const NOTCH_LINES: f32 = 3.0;
 
-/// Where the map looks, kept between fits so that neither a resize nor the
-/// banner reframes it. The height sets the scale, so a fit only turns the
+/// Where the map looks, kept between fits so that neither a resize nor a
+/// notice reframes it. The height sets the scale, so a fit only turns the
 /// map to its cities.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Frame {
@@ -95,9 +95,9 @@ impl Elsewhere {
                     .size_full()
                     .overflow_x_scroll()
                     .track_scroll(&self.map_scroll)
-                    // Otherwise gpui turns a plain wheel sideways here, which
-                    // would leave the hint about scrubbing describing a pan;
-                    // shift+wheel and a sideways wheel already scroll.
+                    // Otherwise gpui turns a plain wheel sideways here, and
+                    // reaching to scrub without ctrl would pan; shift+wheel
+                    // and a sideways wheel already scroll.
                     .map(|mut scroller| {
                         scroller.style().restrict_scroll_to_axis = Some(true);
                         scroller
@@ -134,7 +134,7 @@ impl Elsewhere {
             )
             .child(pan(self.map_pan.clone(), self.map_scroll.clone()))
             // Along the map's own bottom edge rather than the region's, which
-            // lies below it while the banner's room is empty.
+            // a notice raises: the bar holds still with the map.
             .when_some(layout.filter(Layout::overflows), |map, layout| {
                 map.child(
                     div()
@@ -218,11 +218,10 @@ impl Elsewhere {
                 // wider. The scroller has measured it by now.
                 let region = scroll.bounds();
                 let viewport = region.size;
-                // The room under the search and over the banner or, unpinned,
-                // the hint in its place. Taken from the window, so a notice
-                // leaves the map alone too.
+                // The room under the search and over the time bar. Taken from
+                // the window, so a notice leaves the map alone.
                 let bottom = window.viewport_size().height - (FOOTER_HEIGHT + GAP + PAD_BOTTOM);
-                let tallest = bottom - region.top() - (BANNER_HEIGHT + GAP);
+                let tallest = bottom - region.top() - (time_bar::height() + GAP);
                 let level = tallest / 2.;
                 let refit = frame.get().is_none() && viewport.width > px(0.);
                 let framing = match frame.get() {
@@ -386,10 +385,10 @@ fn frame_on(xs: &[f32]) -> Frame {
 
 /// The map is always `tallest`, the most height it may have, and as wide as
 /// that makes it, so no window leaves it a strip; a narrow one scrolls it
-/// sideways instead. `tallest` is the same with the banner or a notice up,
-/// so neither rescales it. Vertically it centres on `level`, kept inside the
-/// viewport; across, it is centred when narrower than the viewport and flush
-/// left for the scroller when wider.
+/// sideways instead. `tallest` is the same with a notice up, so none rescales
+/// it. Vertically it centres on `level`, kept inside the viewport; across, it
+/// is centred when narrower than the viewport and flush left for the scroller
+/// when wider.
 pub(super) fn fit(viewport: Size<Pixels>, tallest: Pixels, level: Pixels) -> Bounds<Pixels> {
     let height = tallest.max(px(1.));
     let width = height * geo::aspect() as f32;

@@ -1,5 +1,5 @@
 //! "Here": this machine's zone, what every view calls it and where the map
-//! marks it. One model, so the list, map, grid and banner cannot disagree.
+//! marks it. One model, so the list, map, grid and time bar cannot disagree.
 //! Kept gpui-free so it can be tested.
 
 use jiff::tz::TimeZone;

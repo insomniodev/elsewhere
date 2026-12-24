@@ -6,6 +6,7 @@ use gpui::{
     Axis, Context, Entity, Pixels, ScrollHandle, SharedString, Subscription, Task, Window, actions,
     div, prelude::*, px, rgb,
 };
+use jiff::tz::TimeZone;
 use jiff::{RoundMode, Span, Unit, Zoned, ZonedRound};
 
 mod button;
@@ -22,10 +23,11 @@ mod row;
 mod scrollbar;
 pub(crate) mod search;
 pub(crate) mod text_input;
+mod time_bar;
 pub(crate) mod titlebar;
 mod tooltip;
 
-use crate::cities;
+use crate::cities::{self, City};
 use crate::clock;
 use crate::geo;
 use crate::here::Here;
@@ -82,8 +84,8 @@ const STEP_MINUTES: i64 = 15;
 /// drag writes once rather than every frame.
 const BOUNDS_SETTLE: Duration = Duration::from_millis(500);
 
-/// Between the window's stacked parts. The map reads it, with the banner's
-/// and footer's heights, to know the room it has without them.
+/// Between the window's stacked parts. The map reads it, with the time bar's
+/// and footer's heights, to know the room they leave it.
 const GAP: Pixels = px(12.);
 /// Under the footer.
 const PAD_BOTTOM: Pixels = px(16.);
@@ -443,14 +445,18 @@ impl Elsewhere {
             .map_or_else(Zoned::now, |pin| pin.at.clone())
     }
 
+    /// The city whose clock a held moment was said in, and that clock. `None`
+    /// is here's.
+    fn anchor(&self) -> Option<(&City, &TimeZone)> {
+        let city = self.index.city(self.pinned.as_ref()?.anchor?)?;
+        Some((city, self.zones.get(&city.timezone)?))
+    }
+
     /// `now`, the shown instant, in the clock it was said in: the anchor's,
     /// else here's. A place's day tag is told against its date.
     fn said(&self, now: &Zoned) -> Zoned {
-        self.pinned
-            .as_ref()
-            .and_then(|pin| self.index.city(pin.anchor?))
-            .and_then(|city| self.zones.get(&city.timezone))
-            .map_or_else(|| now.clone(), |zone| now.with_time_zone(zone.clone()))
+        self.anchor()
+            .map_or_else(|| now.clone(), |(_, zone)| now.with_time_zone(zone.clone()))
     }
 
     /// The one window is the whole app, so closing it quits, as the title
@@ -610,7 +616,7 @@ impl Render for Elsewhere {
                 Some(page) => root
                     .child(self.render_page(page, cx))
                     .children(self.render_notice(cx)),
-                None => self.render_main(root, &now, &order, empty, here_row, dragging, window, cx),
+                None => self.render_main(root, &now, &order, empty, here_row, dragging, cx),
             })
             // Last, so they lie over everything else.
             .children(resize::handles(window))
@@ -618,7 +624,8 @@ impl Render for Elsewhere {
 }
 
 impl Elsewhere {
-    /// The search, the view and the footer, which a page stands in for.
+    /// The search, the view, the time bar and the footer, which a page stands
+    /// in for.
     #[allow(clippy::too_many_arguments)]
     fn render_main(
         &self,
@@ -628,7 +635,6 @@ impl Elsewhere {
         empty: bool,
         here_row: bool,
         dragging: bool,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let now = now.clone();
@@ -671,8 +677,7 @@ impl Elsewhere {
             }))
             .children(self.render_notice(cx))
             // Next to the footer, so a notice coming or going never moves it.
-            .children(self.render_banner(&now, window, cx))
-            .children(self.render_time_hint())
+            .child(self.render_time_bar(&now, cx))
             .child(self.render_footer(cx))
     }
 }

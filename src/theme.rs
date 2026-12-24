@@ -35,9 +35,8 @@ pub(crate) struct Palette {
     /// `yellow` stepped back: a held time where it is asleep, and the ring on
     /// the time that was set. Clears 4.5:1 on `bg`.
     pub(crate) yellow_dim: u32,
-    /// The pin banner's fill and edge, with alpha, for `rgba()`.
+    /// Behind the held hour in the grid: `yellow` faded, for `rgba()`.
     pub(crate) yellow_tint: u32,
-    pub(crate) yellow_edge: u32,
     /// Active or selected.
     pub(crate) blue: u32,
     /// Selected text: `blue` faded, for `rgba()`.
@@ -71,7 +70,6 @@ pub(crate) const DARK: Palette = Palette {
     yellow: 0xebc275,
     yellow_dim: 0x937a50,
     yellow_tint: 0xebc27514,
-    yellow_edge: 0xebc27540,
     blue: 0x5ab0f6,
     selection: 0x5ab0f640,
     now_line: 0x5ab0f699,
@@ -107,7 +105,6 @@ pub(crate) const LIGHT: Palette = Palette {
     yellow_dim: 0x846b46,
     // The bright amber, as tinting with the text color goes muddy.
     yellow_tint: 0xf0b84238,
-    yellow_edge: 0xb47a1480,
     blue: 0x1a69bb,
     selection: 0x1a69bb38,
     now_line: 0x1a69bb99,

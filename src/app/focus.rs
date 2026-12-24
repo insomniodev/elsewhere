@@ -1,7 +1,7 @@
 //! Keyboard focus. The window walks its own list of stops rather than gpui's
 //! tab order, which cannot take the search input as a stop, and
-//! which would put the notice and the banner where they paint: before the
-//! footer, shifting its every stop each time they come and go.
+//! which would put the notice and the way back to now where they paint: before
+//! the footer, shifting its every stop each time they come and go.
 
 use std::collections::HashMap;
 
@@ -100,7 +100,7 @@ pub(super) fn ring() -> Div {
 
 impl Elsewhere {
     /// The stops in order: search, the view's cities, the footer, then the
-    /// banner's and notice's, which come and go without moving the rest.
+    /// time bar's and notice's, which come and go without moving the rest.
     /// `order` is the list's; `here_row` whether here's row tops it. Also
     /// puts focus back on a stop when its own has gone away.
     pub(super) fn tab_stops(
@@ -157,7 +157,7 @@ impl Elsewhere {
     }
 
     /// Search's stop is already in `stops`; the view's cities, the footer and
-    /// the banner follow.
+    /// the time bar follow.
     fn view_stops(
         &self,
         stops: &mut Vec<(FocusHandle, Option<usize>)>,

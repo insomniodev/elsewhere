@@ -78,8 +78,8 @@ fn main() {
                 KeyBinding::new("up", app::search::MoveUp, Some("SearchPicker")),
                 KeyBinding::new("down", app::search::MoveDown, Some("SearchPicker")),
                 KeyBinding::new("escape", app::Unpin, Some("Elsewhere")),
-                KeyBinding::new("alt-down", app::Later, Some("Elsewhere")),
-                KeyBinding::new("alt-up", app::Earlier, Some("Elsewhere")),
+                KeyBinding::new("alt-right", app::Later, Some("Elsewhere")),
+                KeyBinding::new("alt-left", app::Earlier, Some("Elsewhere")),
                 KeyBinding::new("tab", app::FocusNext, Some("Elsewhere")),
                 KeyBinding::new("shift-tab", app::FocusPrev, Some("Elsewhere")),
                 KeyBinding::new(
@@ -107,7 +107,8 @@ fn main() {
                 KeyBinding::new("enter", app::Edit, Some("Row")),
                 KeyBinding::new("delete", app::Remove, Some("Row")),
                 KeyBinding::new("backspace", app::Remove, Some("Row")),
-                // Not alt, which steps the time from anywhere, a row included.
+                // Ctrl here and in the grid, as alt with an arrow steps the
+                // time from anywhere.
                 KeyBinding::new("ctrl-up", app::MoveUp, Some("Row")),
                 KeyBinding::new("ctrl-down", app::MoveDown, Some("Row")),
                 KeyBinding::new("left", app::CellLeft, Some("Grid")),

@@ -84,6 +84,15 @@ pub fn hour_label(hour: i8, minute: i8, format: Format) -> String {
     }
 }
 
+/// "09" or "9 am": an hour mark on the time bar's axis. Short, as the
+/// marks stand close; a bare "9" in 12-hour time could be either half's.
+pub fn hour_mark(hour: i8, format: Format) -> String {
+    match format {
+        Format::TwentyFour => format!("{hour:02}"),
+        Format::Twelve => hour_label(hour, 0, format),
+    }
+}
+
 /// "UTC", "+1", "−5", "+5:30" (U+2212 minus): the one notation for offsets
 /// everywhere. From UTC only for the map's nautical marks and here's own zone;
 /// everything else is from here, through `shift_label`.
@@ -221,38 +230,32 @@ pub fn day_label(date: Date) -> String {
     }
 }
 
+/// "Tue 8 Dec". The year is left out; a what-if rarely strays that far.
+pub fn dated(date: Date) -> String {
+    date.strftime("%a %-d %b").to_string()
+}
+
 /// "today · Sun 1 Nov" for the day the grid lays out, or just "Mon 2 Nov" once
 /// it has left today, where "tomorrow" would trade the date for a word.
 pub fn grid_date(date: Date, today: Date) -> String {
-    let dated = date.strftime("%a %-d %b");
+    let dated = dated(date);
     if date == today {
         format!("today · {dated}")
     } else {
-        dated.to_string()
+        dated
     }
 }
 
-/// "tomorrow", "yesterday" or "Tue 4 Nov": `date` as said on `today`. The
-/// year is left out; a what-if rarely strays that far.
-pub fn day_name(date: Date, today: Date) -> String {
-    match date.since((Unit::Day, today)).map(|span| span.get_days()) {
-        Ok(0) => "today".to_string(),
-        Ok(1) => "tomorrow".to_string(),
-        Ok(-1) => "yesterday".to_string(),
-        _ => date.strftime("%a %-d %b").to_string(),
+/// "Fri 11 Dec · 17:30 in Berlin": a held moment in full. `said` is in the
+/// clock it was named in, `place` whose clock that is; `None` is here's.
+/// Always dated, as the date there need not be today's here.
+pub fn moment(said: &Zoned, place: Option<&str>, format: Format) -> String {
+    let date = dated(said.date());
+    let time = reading(said, said.time_zone(), format).time;
+    match place {
+        Some(place) => format!("{date} · {time} in {place}"),
+        None => format!("{date} · {time} here"),
     }
-}
-
-/// The day a pinned reading in `zone` falls on, named from `real`, the real
-/// clock held in here's zone. `None` while the pin is on today here, where
-/// the reading speaks for itself. Named in `zone` so the date matches the
-/// time beside it, even when here has already moved on.
-pub fn pinned_day(pinned: &Zoned, zone: &TimeZone, real: &Zoned) -> Option<String> {
-    let today = real.with_time_zone(pinned.time_zone().clone()).date();
-    if pinned.date() == today {
-        return None;
-    }
-    Some(day_name(pinned.with_time_zone(zone.clone()).date(), today))
 }
 
 /// When `zone`'s wall clock reads `text` on the day `reference` reads over
@@ -346,7 +349,6 @@ impl Zones {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jiff::Span;
 
     /// An instant, read from the given zone as home.
     fn at(instant: &str, home: &str) -> Zoned {
@@ -587,18 +589,6 @@ mod tests {
     }
 
     #[test]
-    fn days_near_today_are_named_and_the_rest_dated() {
-        let today = jiff::civil::date(2026, 11, 1);
-        let day = |days: i64| today.checked_add(Span::new().days(days)).expect("a date");
-        assert_eq!(day_name(day(0), today), "today");
-        assert_eq!(day_name(day(1), today), "tomorrow");
-        assert_eq!(day_name(day(-1), today), "yesterday");
-        assert_eq!(day_name(day(3), today), "Wed 4 Nov");
-        assert_eq!(day_name(day(-2), today), "Fri 30 Oct");
-        assert_eq!(day_name(day(40), today), "Fri 11 Dec");
-    }
-
-    #[test]
     fn day_shift_is_the_short_day_tag() {
         let here = jiff::civil::date(2026, 11, 1);
         assert_eq!(day_shift(here, here), None);
@@ -637,40 +627,21 @@ mod tests {
     }
 
     #[test]
-    fn a_pin_on_today_here_names_no_day() {
-        let real = at("2026-11-01T16:45:00Z", "America/Guayaquil");
-        let pinned = at("2026-11-02T04:00:00Z", "America/Guayaquil");
-        // 23:00 here on the 1st, already the 2nd in Tokyo: still today here.
-        assert_eq!(pinned_day(&pinned, &zone("Asia/Tokyo"), &real), None);
-        assert_eq!(pinned_day(&pinned, &zone("America/Guayaquil"), &real), None);
-    }
-
-    #[test]
-    fn a_pin_past_midnight_here_names_its_day() {
-        let real = at("2026-11-01T16:45:00Z", "America/Guayaquil");
-        // 01:45 here on the 2nd.
-        let pinned = at("2026-11-02T06:45:00Z", "America/Guayaquil");
-        let here = zone("America/Guayaquil");
+    fn a_held_moment_names_its_date_in_the_clock_it_was_said_in() {
+        // 21:00 on the 8th in Guayaquil, already 11:00 on the 9th in Tokyo.
+        let evening = at("2026-12-09T02:00:00Z", "America/Guayaquil");
+        let there = evening.with_time_zone(zone("Asia/Tokyo"));
         assert_eq!(
-            pinned_day(&pinned, &here, &real).as_deref(),
-            Some("tomorrow")
+            moment(&there, Some("Tokyo"), Format::TwentyFour),
+            "Wed 9 Dec · 11:00 in Tokyo"
         );
-        // Read in Tokyo it is 15:45 on the 2nd: named by Tokyo's date.
         assert_eq!(
-            pinned_day(&pinned, &zone("Asia/Tokyo"), &real).as_deref(),
-            Some("tomorrow")
+            moment(&evening, None, Format::TwentyFour),
+            "Tue 8 Dec · 21:00 here"
         );
-        // Three days on, dated.
-        let pinned = at("2026-11-04T14:00:00Z", "America/Guayaquil");
         assert_eq!(
-            pinned_day(&pinned, &here, &real).as_deref(),
-            Some("Wed 4 Nov")
-        );
-        // A day back.
-        let pinned = at("2026-11-01T02:00:00Z", "America/Guayaquil");
-        assert_eq!(
-            pinned_day(&pinned, &here, &real).as_deref(),
-            Some("yesterday")
+            moment(&evening, None, Format::Twelve),
+            "Tue 8 Dec · 9:00 pm here"
         );
     }
 
@@ -700,6 +671,14 @@ mod tests {
             (23, 0, "11 pm"),
         ] {
             assert_eq!(hour_label(hour, minute, Format::Twelve), expected);
+        }
+    }
+
+    #[test]
+    fn an_hour_mark_says_which_half_only_in_twelve_hour_time() {
+        for (hour, bare, half) in [(0, "00", "12 am"), (9, "09", "9 am"), (21, "21", "9 pm")] {
+            assert_eq!(hour_mark(hour, Format::TwentyFour), bare);
+            assert_eq!(hour_mark(hour, Format::Twelve), half);
         }
     }
 

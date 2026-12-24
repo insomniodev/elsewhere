@@ -36,7 +36,7 @@ macOS builds are not published yet, as they are untested.
 |---|---|
 | `↑` `↓` / `Enter` | Move through / pick a search result |
 | `Esc` | Clear the search, cancel an edit, or return to now |
-| `Alt+↑` / `Alt+↓` | Step the shown time 15 minutes earlier / later |
+| `Alt+←` / `Alt+→` | Step the shown time 15 minutes earlier / later |
 | `Tab` / `Shift+Tab` | Move to the next / previous control |
 | `Enter` / `Space` | Press the focused button |
 | `Enter` | Edit the focused city's time |

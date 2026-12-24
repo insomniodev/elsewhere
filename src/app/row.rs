@@ -44,7 +44,6 @@ const LEAD: Pixels = px(6.);
 /// it by `PROUD` above and below.
 const STRIP: Pixels = px(4.);
 const STRIP_GAP: Pixels = px(5.);
-const PLAYHEAD: Pixels = px(2.);
 const PROUD: Pixels = px(3.);
 
 /// The label's inset from the hover wash's edge. The wash cannot hang out
@@ -451,10 +450,6 @@ impl Elsewhere {
         let spans = zone.map_or_else(Vec::new, |zone| {
             waking::Window::around(now.timestamp()).awake(zone)
         });
-        let playhead = match self.pinned {
-            Some(_) => palette.yellow,
-            None => palette.blue,
-        };
         div()
             .relative()
             .h(STRIP)
@@ -470,17 +465,7 @@ impl Elsewhere {
                     .rounded(STRIP / 2.)
                     .bg(rgb(palette.awake))
             }))
-            .child(
-                div()
-                    .absolute()
-                    .top(-PROUD)
-                    .bottom(-PROUD)
-                    .left(relative(waking::MOMENT))
-                    .ml(-PLAYHEAD / 2.)
-                    .w(PLAYHEAD)
-                    .rounded(PLAYHEAD / 2.)
-                    .bg(rgb(playhead)),
-            )
+            .child(self.playhead().top(-PROUD).bottom(-PROUD).rounded(px(1.)))
     }
 
     /// The name, stepped back where it is asleep, with the "here" mark beside
