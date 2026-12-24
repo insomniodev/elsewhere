@@ -400,7 +400,9 @@ impl Elsewhere {
             awake,
             now,
         );
-        self.fixed_row(item(false), name, zone, None, now)
+        let anchor = self.held().and_then(|pin| pin.anchor);
+        let anchor = anchor.filter(|anchor| self.here.stands_for(*anchor));
+        self.fixed_row(item(false), name, zone, anchor, now)
     }
 
     /// The place a moment was said of while it is not on the list: last,
@@ -449,14 +451,14 @@ impl Elsewhere {
 
     /// A row that is not one of the saved cities, set in `item`: it is no
     /// handle, cannot be removed, and its time does not open the editor.
-    /// A guest, always the anchor, has its time ringed, and is washed when
-    /// revealed.
+    /// `anchor` is the city a held moment was said of, if this row is its: the
+    /// time is ringed, and the row washed when revealed.
     fn fixed_row(
         &self,
         item: Div,
         name: Div,
         zone: &TimeZone,
-        guest: Option<u32>,
+        anchor: Option<u32>,
         now: &Zoned,
     ) -> Div {
         let reading = self.reading(now, zone);
@@ -467,7 +469,7 @@ impl Elsewhere {
             .gap(STRIP_GAP)
             .child(
                 line()
-                    .when(guest.is_some() && self.revealed == guest, |line| {
+                    .when(anchor.is_some() && self.revealed == anchor, |line| {
                         line.bg(rgba(theme::palette().wash))
                     })
                     .child(name)
@@ -476,7 +478,7 @@ impl Elsewhere {
                         div().w(time_width(self.format)).flex().justify_end().child(
                             self.time_box(awake)
                                 .child(reading.time)
-                                .when(guest.is_some(), |cell| cell.child(anchor_ring())),
+                                .when(anchor.is_some(), |cell| cell.child(anchor_ring())),
                         ),
                     ),
             )

@@ -44,6 +44,14 @@ impl Here {
     pub fn place(&self) -> Option<u32> {
         self.city.or(self.seat)
     }
+
+    /// Whether `geonameid` is the city here's own row and marker stand for:
+    /// the seat, until a saved city is the face. It is not to be shown again
+    /// beside them. A question for each render, as the answer changes with the
+    /// list and the zone.
+    pub fn stands_for(&self, geonameid: u32) -> bool {
+        self.city.is_none() && self.seat == Some(geonameid)
+    }
 }
 
 /// "Guayaquil" for "America/Guayaquil", "Buenos Aires" for
@@ -132,6 +140,29 @@ mod tests {
         assert_eq!(here.city, None);
         assert_eq!(here.name, "Guayaquil");
         assert_eq!(here.place(), Some(3657509));
+    }
+
+    #[test]
+    fn here_stands_for_its_seat_until_a_saved_city_is_its_face() {
+        const QUITO: u32 = 3652462;
+        const GUAYAQUIL: u32 = 3657509;
+        let quito = city(QUITO, "Quito", "America/Guayaquil", 2_781_641);
+        let here = |saved: &[City]| Here::new(zone("America/Guayaquil"), saved, Some(GUAYAQUIL));
+
+        let own = here(&[]);
+        assert!(own.stands_for(GUAYAQUIL));
+        // In the zone, but another place.
+        assert!(!own.stands_for(QUITO));
+
+        // Quito's row is here's now, and Guayaquil a place like any other,
+        // until Quito goes.
+        let faced = here(std::slice::from_ref(&quito));
+        assert!(!faced.stands_for(GUAYAQUIL));
+        assert!(!faced.stands_for(QUITO));
+
+        // A saved city elsewhere changes nothing.
+        let london = city(2643743, "London", "Europe/London", 8_961_989);
+        assert!(here(&[london]).stands_for(GUAYAQUIL));
     }
 
     #[test]

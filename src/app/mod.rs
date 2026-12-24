@@ -339,16 +339,13 @@ impl Elsewhere {
         }
     }
 
-    /// `moment` as every view reads one. Said of the very city here's own row
-    /// stands for, it is in here's clock, and no view shows here twice.
+    /// `moment` as every view reads one.
     fn pin_of(&mut self, moment: &Moment) -> Pin {
-        let seat = self.here.seat.filter(|_| self.here.city.is_none());
-        let anchor = moment.place.filter(|place| seat != Some(*place));
-        if let Some(city) = anchor.and_then(|place| self.index.city(place)) {
+        if let Some(city) = moment.place.and_then(|place| self.index.city(place)) {
             self.zones.resolve(&city.timezone);
         }
         Pin {
-            anchor,
+            anchor: moment.place,
             at: moment.said.with_time_zone(Zoned::now().time_zone().clone()),
         }
     }
@@ -375,10 +372,17 @@ impl Elsewhere {
         self.typed.as_ref().or(self.pinned.as_ref())
     }
 
+    /// The city a held moment was said of, by geonameid, unless here stands
+    /// for it: that moment is in here's clock, and no view shows here twice.
+    fn anchored(&self) -> Option<u32> {
+        let anchor = self.held()?.anchor?;
+        (!self.here.stands_for(anchor)).then_some(anchor)
+    }
+
     /// The place a moment was said of that is not on the list, which joins it
     /// for as long as the moment is held.
     fn guest(&self) -> Option<&City> {
-        let anchor = self.held()?.anchor?;
+        let anchor = self.anchored()?;
         if self.saved.contains(&anchor) {
             return None;
         }
@@ -521,7 +525,7 @@ impl Elsewhere {
     /// The city whose clock a held moment was said in, and that clock. `None`
     /// is here's.
     fn anchor(&self) -> Option<(&City, &TimeZone)> {
-        let city = self.index.city(self.held()?.anchor?)?;
+        let city = self.index.city(self.anchored()?)?;
         Some((city, self.zones.get(&city.timezone)?))
     }
 
@@ -639,10 +643,11 @@ impl Render for Elsewhere {
         }
 
         self.refresh_typed(cx);
-        self.reveal_guest();
         // One reading for the whole pass, so the rows agree.
         let now = self.shown();
         self.refresh_here(&now);
+        // Who is a guest goes by here.
+        self.reveal_guest();
         self.refresh_peek(&now, window);
         let order = self.order();
         // A search in progress floats its results over the list, so the hint
@@ -654,12 +659,17 @@ impl Render for Elsewhere {
         let here_row = self.here.city.is_none();
         if self.reveal_pending {
             self.reveal_pending = false;
+            let own = here_row.then_some(self.here.seat);
             let guest = self.guest().map(|city| city.geonameid);
-            let mut rows = order.iter().copied().chain(guest);
-            if let Some(i) = self.revealed.and_then(|id| rows.position(|o| o == id)) {
-                // Rows follow here's row, if it is shown. Held by the handle
-                // until the list is next laid out, should another view be up.
-                self.saved_scroll.scroll_to_item(i + usize::from(here_row));
+            let places = order.iter().copied().chain(guest);
+            let mut rows = own.into_iter().chain(places.map(Some));
+            if let Some(i) = self
+                .revealed
+                .and_then(|id| rows.position(|row| row == Some(id)))
+            {
+                // Held by the handle until the list is next laid out, should
+                // another view be up.
+                self.saved_scroll.scroll_to_item(i);
             }
         }
         self.tab_stops(&order, here_row, window, cx);
