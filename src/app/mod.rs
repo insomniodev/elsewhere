@@ -36,7 +36,7 @@ use crate::saved;
 use crate::search::SearchIndex;
 use crate::settings::{self, Settings};
 use crate::theme::{self, Mode};
-use crate::waking::STEP_MINUTES;
+use crate::waking::{self, STEP_MINUTES};
 use crate::zones;
 use focus::Focus;
 use notice::{Kind, Notice};
@@ -528,6 +528,20 @@ fn from_live(now: &Zoned, steps: i64) -> Option<Zoned> {
     boundary.checked_add(quarter(steps - steps.signum())).ok()
 }
 
+/// `from` with the day dragged `across` a share of the time bar's width, later
+/// if positive. From a `live` time, the quarter hour nearest what the hand
+/// brought to the playhead, as a click there holds; a step's first quarter is
+/// a short one, and would fall behind the hand. A held time keeps its minutes
+/// past the quarter, as it does when stepped.
+fn dragged(from: &Zoned, live: bool, across: f32) -> Option<Zoned> {
+    if !live {
+        return stepped(from, false, waking::steps(across));
+    }
+    let zone = from.time_zone();
+    let at = from.timestamp().checked_add(waking::passing(across)).ok()?;
+    Some(waking::nearest_quarter(at, zone)?.to_zoned(zone.clone()))
+}
+
 /// Re-renders on each minute boundary rather than polling.
 fn tick(cx: &mut Context<Elsewhere>) -> Task<()> {
     cx.spawn(async move |this, cx| {
@@ -710,7 +724,6 @@ impl Elsewhere {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::waking;
 
     fn at(datetime: &str) -> Zoned {
         format!("{datetime}[America/Guayaquil]")
@@ -757,6 +770,45 @@ mod tests {
         assert_eq!(time(stepped(&held, true, 1)), "17:15:00");
     }
 
+    /// What shows once `hour`'s mark on the axis around `from` is dragged to
+    /// the playhead, the hand `off` by a share of the track.
+    fn bring(hour: i8, from: &Zoned, live: bool, off: f32) -> String {
+        let marks = waking::Window::around(from.timestamp()).axis(from.time_zone());
+        let (x, _) = marks
+            .iter()
+            .find(|(_, mark)| *mark == waking::Mark::Hour(hour))
+            .expect("the hour's mark");
+        let shown = dragged(from, live, x - waking::MOMENT + off);
+        shown.expect("a drag").datetime().to_string()
+    }
+
+    #[test]
+    fn dragging_an_hour_to_the_playhead_from_live_holds_that_hour() {
+        // A pixel of the default window's track, either way.
+        for off in [-1. / 368., 0., 1. / 368.] {
+            // The marks to the right, later, then those to the left.
+            for (now, hour, expected) in [
+                ("2026-12-23T21:37:20", 6, "2026-12-24T06:00:00"),
+                ("2026-12-23T12:14:00", 15, "2026-12-23T15:00:00"),
+                ("2026-12-23T21:37:20", 18, "2026-12-23T18:00:00"),
+                ("2026-12-23T12:14:00", 9, "2026-12-23T09:00:00"),
+                ("2026-12-23T12:01:00", 9, "2026-12-23T09:00:00"),
+            ] {
+                assert_eq!(bring(hour, &at(now), true, off), expected, "{now}, {off}");
+            }
+        }
+    }
+
+    #[test]
+    fn dragging_a_held_time_keeps_its_minutes_past_the_quarter() {
+        let held = at("2026-11-01T17:37:00");
+        let step = 1. / 96.;
+        assert_eq!(time(dragged(&held, false, step)), "17:52:00");
+        assert_eq!(time(dragged(&held, false, -2. * step)), "17:07:00");
+        // So a drag back to where it began undoes itself.
+        assert_eq!(time(dragged(&held, false, 0.)), "17:37:00");
+    }
+
     #[test]
     fn dragging_an_hour_to_the_playhead_shows_it_across_a_change_of_clocks() {
         // The nights New York's clocks go forward, then back, from 9 pm.
@@ -767,16 +819,9 @@ mod tests {
             let held: Zoned = format!("{eve}[America/New_York]")
                 .parse()
                 .expect("a valid zoned datetime");
-            let marks = waking::Window::around(held.timestamp()).axis(held.time_zone());
-            let six = marks
-                .iter()
-                .find(|(_, mark)| *mark == waking::Mark::Hour(6))
-                .expect("6 am, the morning after");
-            let shown = stepped(&held, false, waking::steps(six.0 - waking::MOMENT));
-            assert_eq!(
-                shown.expect("a step").datetime().to_string(),
-                format!("{change}T06:00:00")
-            );
+            for live in [false, true] {
+                assert_eq!(bring(6, &held, live, 0.), format!("{change}T06:00:00"));
+            }
         }
     }
 

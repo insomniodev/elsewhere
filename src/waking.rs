@@ -58,6 +58,30 @@ pub fn steps(across: f32) -> i64 {
     (across * (HOURS * 60 / STEP_MINUTES) as f32).round() as i64
 }
 
+/// The time that passes `across` a share of the window's width.
+pub fn passing(across: f32) -> SignedDuration {
+    let day = SignedDuration::from_hours(HOURS).as_millis() as f64;
+    SignedDuration::from_millis((f64::from(across) * day) as i64)
+}
+
+/// The quarter hour by `zone`'s clock nearest `at`.
+///
+/// Told from the clock but moved in seconds that pass, as rounding the clock's
+/// own reading would jump the hour that repeats when it goes back.
+pub fn nearest_quarter(at: Timestamp, zone: &TimeZone) -> Option<Timestamp> {
+    let quarter = STEP_MINUTES * 60;
+    let at = at.as_second();
+    let offset = zone.to_offset(Timestamp::from_second(at).ok()?).seconds();
+    let past = (at + i64::from(offset)).rem_euclid(quarter);
+    let before = at - past;
+    let nearest = if past * 2 < quarter {
+        before
+    } else {
+        before + quarter
+    };
+    Timestamp::from_second(nearest).ok()
+}
+
 /// A stretch of the window through which as many places are awake.
 #[derive(Debug, PartialEq)]
 pub struct Stretch {
@@ -193,30 +217,15 @@ impl Window {
     /// The quarter hour by `zone`'s clock nearest `x`, a fraction of the
     /// window's width. Never one outside the window, where nothing could mark
     /// it.
-    ///
-    /// Told from the clock but moved in seconds that pass, as rounding the
-    /// clock's own reading would jump the hour that repeats when it goes back.
     pub fn quarter(&self, x: f32, zone: &TimeZone) -> Option<Timestamp> {
-        let quarter = STEP_MINUTES * 60;
-        let day = SignedDuration::from_hours(HOURS).as_millis() as f64;
-        let into = SignedDuration::from_millis((f64::from(x) * day) as i64);
-        let at = self.start.checked_add(into).ok()?.as_second();
-        let offset = zone.to_offset(Timestamp::from_second(at).ok()?).seconds();
-        let past = (at + i64::from(offset)).rem_euclid(quarter);
-        let before = at - past;
-        let nearest = if past * 2 < quarter {
-            before
-        } else {
-            before + quarter
-        };
-        let nearest = Timestamp::from_second(nearest).ok()?;
+        let nearest = nearest_quarter(self.start.checked_add(passing(x)).ok()?, zone)?;
         let inward = match self.fraction(nearest) {
             x if x < 0. => 1,
             x if x >= 1. => -1,
             _ => 0,
         };
         nearest
-            .checked_add(SignedDuration::from_secs(inward * quarter))
+            .checked_add(SignedDuration::from_mins(inward * STEP_MINUTES))
             .ok()
     }
 

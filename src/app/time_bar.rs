@@ -16,7 +16,7 @@ use jiff::tz::TimeZone;
 
 use super::button::Button;
 use super::tooltip::Tooltip;
-use super::{Elsewhere, stepped};
+use super::{Elsewhere, dragged};
 use crate::clock::{self, Format};
 use crate::theme;
 use crate::waking::{self, Mark};
@@ -250,9 +250,9 @@ impl Elsewhere {
         }
         let begun = !press.dragging;
         press.dragging = true;
-        let steps = waking::steps(-(across / track.bounds.size.width));
-        let at = stepped(&press.moment, press.live, steps);
-        let live = press.live && steps == 0;
+        let across = -(across / track.bounds.size.width);
+        let at = dragged(&press.moment, press.live, across);
+        let live = press.live && waking::steps(across) == 0;
         // As a step closes it.
         if begun {
             self.close_editor(window, cx);
