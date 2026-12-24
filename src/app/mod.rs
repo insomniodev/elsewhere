@@ -163,7 +163,8 @@ pub struct Elsewhere {
     /// `None` follows the real clock.
     pinned: Option<Pin>,
     /// `pinned` as it was when the editor opened, live time included, so
-    /// cancelling puts back exactly that. `None` while no editor is open.
+    /// cancelling puts back exactly that, less an anchor removed meanwhile.
+    /// `None` while no editor is open.
     pre_edit: Option<Option<Pin>>,
     /// The row being typed over, and its input.
     editing: Option<(u32, Entity<TextInput>)>,

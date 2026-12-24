@@ -141,7 +141,9 @@ impl Elsewhere {
         if self.hovered == Some(geonameid) {
             self.hovered = None;
         }
-        if let Some(pin) = &mut self.pinned {
+        // The pin an open editor would put back forgets it too.
+        let before = self.pre_edit.iter_mut().flatten();
+        for pin in self.pinned.iter_mut().chain(before) {
             pin.forget(geonameid);
         }
         let name = self
