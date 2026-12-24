@@ -3,7 +3,7 @@
 
 use gpui::{
     AnyElement, Context, ElementId, MouseButton, PathBuilder, Pixels, Point, Rems, Size, canvas,
-    div, point, prelude::*, px, rems, rgb, rgba,
+    deferred, div, point, prelude::*, px, rems, rgb, rgba,
 };
 use jiff::Zoned;
 
@@ -315,6 +315,8 @@ impl Elsewhere {
             // long as it is open.
             Some(input) => self
                 .render_editor(input, cx)
+                // Deferred to paint over the labels after this one.
+                .children(self.render_invalid(input, cx).map(deferred))
                 .flex_none()
                 .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                     cx.stop_propagation()

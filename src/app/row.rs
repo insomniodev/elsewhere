@@ -343,9 +343,8 @@ impl Elsewhere {
 
     /// Enter and escape fall through the text input, so the wrapper
     /// carries the context that catches them. The map opens the same editor.
+    /// `render_invalid` is its hint, for the caller to place.
     pub(super) fn render_editor(&self, input: &Entity<TextInput>, cx: &mut Context<Self>) -> Div {
-        let text = input.read(cx).text();
-        let invalid = !text.trim().is_empty() && clock::wall(text).is_none();
         div()
             .relative()
             .key_context("PinEditor")
@@ -358,26 +357,27 @@ impl Elsewhere {
                     .when_some(self.mono.clone(), Styled::font_family)
                     .child(input.clone()),
             )
-            // Floated so the rows hold still: it covers the strip's right end
-            // for as long as the text is wrong, out to the row's edge so no
-            // stub of the strip shows past it, and deferred so it paints
-            // past the list's clip under the last row.
-            .when(invalid, |editor| {
-                editor.child(deferred(
-                    div()
-                        .absolute()
-                        .top_full()
-                        .right(-EDGE)
-                        .pl_1()
-                        .pr(EDGE + PAD)
-                        .rounded_sm()
-                        .bg(rgb(theme::palette().bg))
-                        .whitespace_nowrap()
-                        .text_xs()
-                        .text_color(rgb(theme::palette().red))
-                        .child("try 9:30 pm or 21:30"),
-                ))
-            })
+    }
+
+    /// What to type instead, while the editor's text is not a time. Floated
+    /// under its parent's right end, so nothing moves as it comes and goes.
+    pub(super) fn render_invalid(&self, input: &Entity<TextInput>, cx: &App) -> Option<Div> {
+        let text = input.read(cx).text();
+        let invalid = !text.trim().is_empty() && clock::wall(text).is_none();
+        invalid.then(|| {
+            div()
+                .absolute()
+                .top_full()
+                .right_0()
+                .pl_1()
+                .pr(PAD)
+                .rounded_sm()
+                .bg(rgb(theme::palette().bg))
+                .whitespace_nowrap()
+                .text_xs()
+                .text_color(rgb(theme::palette().red))
+                .child("try 9:30 pm or 21:30")
+        })
     }
 
     /// Set where the first saved row will go.
@@ -589,6 +589,11 @@ impl Elsewhere {
                 )
                 .into_any_element(),
         };
+        let invalid = self
+            .editing
+            .as_ref()
+            .filter(|(editing, _)| *editing == geonameid)
+            .and_then(|(_, input)| self.render_invalid(input, cx));
         Some(
             target.child(
                 keyboard_only(div().id(("row", geonameid as usize)).track_focus(&focus))
@@ -671,7 +676,16 @@ impl Elsewhere {
                                     .child(time_cell)
                                     .child(self.render_remove(geonameid, focused || hovered, cx)),
                             )
-                            .when(focused, |line| line.child(ring())),
+                            .when(focused, |line| line.child(ring()))
+                            // Off the line rather than the editor, which the
+                            // remove button pushes over: it covers the strip
+                            // out to the row's edge, so no stub shows past
+                            // it. As tall as the strip and the gap either
+                            // side, to sit centred on it, and deferred so it
+                            // paints past the list's clip under the last row.
+                            .children(invalid.map(|hint| {
+                                deferred(hint.pr(EDGE + PAD).line_height(STRIP_GAP * 2. + STRIP))
+                            })),
                     )
                     .child(self.render_strip(zone, now)),
             ),
