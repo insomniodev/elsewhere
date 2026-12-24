@@ -1,5 +1,5 @@
 //! The pieces every view draws "here" and the empty state with, so they read
-//! the same in the list, on the map and in the grid.
+//! the same in the list and on the map.
 
 use gpui::{Div, SharedString, Stateful, div, prelude::*, rgb};
 use jiff::Zoned;
@@ -42,7 +42,7 @@ pub(super) fn tag(text: impl Into<SharedString>) -> Div {
 }
 
 /// Shown by every view while nothing is saved. The list sets it in a row's
-/// place; the others lay it over their content with `hint_over`.
+/// place; the map lays it over its content with `hint_over`.
 pub(super) fn hint() -> Div {
     div()
         .text_color(rgb(theme::palette().text_faint))

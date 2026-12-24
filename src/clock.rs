@@ -1,11 +1,11 @@
-//! Turning an instant into what a saved city shows, and the grid's labels.
+//! Turning an instant into what a saved city shows, and the time bar's labels.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
+use jiff::Zoned;
 use jiff::civil::Date;
 use jiff::tz::{Offset, TimeZone};
-use jiff::{Unit, Zoned};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Format {
@@ -73,49 +73,40 @@ fn twelve(hour: i8) -> (i8, &'static str) {
     (hour, half)
 }
 
-/// "9 am" or "09:00", as a calendar gutter writes it. 12-hour labels show
-/// minutes only for zones off the hour ("5:30 am"), and use the same lower-case
-/// half as `reading`.
-pub fn hour_label(hour: i8, minute: i8, format: Format) -> String {
-    match format {
-        Format::TwentyFour => format!("{hour:02}:{minute:02}"),
-        Format::Twelve => {
-            let (hour, half) = twelve(hour);
-            if minute == 0 {
-                format!("{hour} {half}")
-            } else {
-                format!("{hour}:{minute:02} {half}")
-            }
-        }
-    }
-}
-
 /// "09" or "9 am": an hour mark on the time bar's axis. Short, as the
 /// marks stand close; a bare "9" in 12-hour time could be either half's.
 pub fn hour_mark(hour: i8, format: Format) -> String {
     match format {
         Format::TwentyFour => format!("{hour:02}"),
-        Format::Twelve => hour_label(hour, 0, format),
+        Format::Twelve => {
+            let (hour, half) = twelve(hour);
+            format!("{hour} {half}")
+        }
     }
 }
 
 /// "UTC", "+1", "−5", "+5:30" (U+2212 minus): the one notation for offsets
 /// everywhere. From UTC only for the map's nautical marks and here's own zone;
-/// everything else is from here, through `shift_label`.
+/// everything else is from here, through `shift_detail`.
 pub fn offset_label(offset: Offset) -> String {
-    signed(offset.seconds()).unwrap_or_else(|| "UTC".to_string())
+    let seconds = offset.seconds();
+    if seconds == 0 {
+        return "UTC".to_string();
+    }
+    let sign = if seconds < 0 { '\u{2212}' } else { '+' };
+    let seconds = seconds.abs();
+    let (hours, minutes) = (seconds / 3600, (seconds % 3600) / 60);
+    if minutes == 0 {
+        format!("{sign}{hours}")
+    } else {
+        format!("{sign}{hours}:{minutes:02}")
+    }
 }
 
-/// "+14", "−1", "±0": how far `zone` runs ahead of here, which is `at`'s
-/// zone, in `offset_label`'s notation.
-pub fn shift_label(zone: &TimeZone, at: &Zoned) -> String {
-    signed(shift(zone, at)).unwrap_or_else(|| "±0".to_string())
-}
-
-/// "14 hours ahead of here", "45 minutes behind here": `shift_label` spelled
-/// out for a tooltip, which has room to name the reference.
+/// "14 hours ahead of here", "45 minutes behind here": how far `zone` runs
+/// from here, which is `at`'s zone, spelled out for a tooltip.
 pub fn shift_detail(zone: &TimeZone, at: &Zoned) -> String {
-    let seconds = shift(zone, at);
+    let seconds = zone.to_offset(at.timestamp()).seconds() - at.offset().seconds();
     if seconds == 0 {
         return "same time as here".to_string();
     }
@@ -142,26 +133,6 @@ pub fn is_here(zone: &TimeZone, at: &Zoned) -> bool {
         (Some(zone), Some(here)) => zone == here,
         _ => zone == at.time_zone(),
     }
-}
-
-fn shift(zone: &TimeZone, at: &Zoned) -> i32 {
-    zone.to_offset(at.timestamp()).seconds() - at.offset().seconds()
-}
-
-/// `None` for zero, which each caller names its own way.
-fn signed(seconds: i32) -> Option<String> {
-    if seconds == 0 {
-        return None;
-    }
-    let sign = if seconds < 0 { '\u{2212}' } else { '+' };
-    let seconds = seconds.abs();
-    let hours = seconds / 3600;
-    let minutes = (seconds % 3600) / 60;
-    Some(if minutes == 0 {
-        format!("{sign}{hours}")
-    } else {
-        format!("{sign}{hours}:{minutes:02}")
-    })
 }
 
 /// "America/New_York · EDT · 1 hour ahead of here · daylight time", where
@@ -201,8 +172,8 @@ pub fn zone_detail(zone: &TimeZone, at: &Zoned) -> String {
 
 /// What every view says of a city on hover: its full label, then
 /// `zone_detail`, so "Tokyo, Japan · Asia/Tokyo · JST · 14 hours ahead of
-/// here · standard time" reads the same in the list, on the map and in the
-/// grid. A city whose zone did not resolve has only its label to say.
+/// here · standard time" reads the same in the list and on the map.
+/// A city whose zone did not resolve has only its label to say.
 pub fn city_detail(label: &str, zone: Option<&TimeZone>, at: &Zoned) -> String {
     match zone {
         Some(zone) => format!("{label} · {}", zone_detail(zone, at)),
@@ -216,18 +187,8 @@ fn weekday(said: Date, there: Date) -> Option<String> {
     (there != said).then(|| there.strftime("%a").to_string())
 }
 
-/// "+1", "−1", "+2": a day tag for where a word will not fit, with the
-/// offsets' minus sign.
-pub fn day_shift(here: Date, there: Date) -> Option<String> {
-    match there.since((Unit::Day, here)).ok()?.get_days() {
-        0 => None,
-        days if days < 0 => Some(format!("\u{2212}{}", -days)),
-        days => Some(format!("+{days}")),
-    }
-}
-
 /// "Mon 2", or "Mon 1 Dec" on a month's first so a boundary names the month it
-/// enters. Short enough to sit in a grid cell.
+/// enters. Short enough to sit on the time bar's axis.
 pub fn day_label(date: Date) -> String {
     if date.day() == 1 {
         date.strftime("%a %-d %b").to_string()
@@ -239,17 +200,6 @@ pub fn day_label(date: Date) -> String {
 /// "Tue 8 Dec". The year is left out; a what-if rarely strays that far.
 pub fn dated(date: Date) -> String {
     date.strftime("%a %-d %b").to_string()
-}
-
-/// "today · Sun 1 Nov" for the day the grid lays out, or just "Mon 2 Nov" once
-/// it has left today, where "tomorrow" would trade the date for a word.
-pub fn grid_date(date: Date, today: Date) -> String {
-    let dated = dated(date);
-    if date == today {
-        format!("today · {dated}")
-    } else {
-        dated
-    }
 }
 
 /// "Fri 11 Dec · 17:30" and "in Berlin": a held moment, and whose clock it is
@@ -614,41 +564,9 @@ mod tests {
     }
 
     #[test]
-    fn day_shift_is_the_short_day_tag() {
-        let here = jiff::civil::date(2026, 11, 1);
-        assert_eq!(day_shift(here, here), None);
-        assert_eq!(
-            day_shift(here, jiff::civil::date(2026, 11, 2)).as_deref(),
-            Some("+1")
-        );
-        assert_eq!(
-            day_shift(here, jiff::civil::date(2026, 10, 31)).as_deref(),
-            Some("\u{2212}1")
-        );
-        assert_eq!(
-            day_shift(here, jiff::civil::date(2026, 11, 4)).as_deref(),
-            Some("+3")
-        );
-    }
-
-    #[test]
     fn a_day_label_names_the_month_only_on_its_first() {
         assert_eq!(day_label(jiff::civil::date(2026, 11, 2)), "Mon 2");
         assert_eq!(day_label(jiff::civil::date(2026, 12, 1)), "Tue 1 Dec");
-    }
-
-    #[test]
-    fn the_grid_date_says_today_only_for_today() {
-        let today = jiff::civil::date(2026, 11, 1);
-        assert_eq!(grid_date(today, today), "today · Sun 1 Nov");
-        assert_eq!(
-            grid_date(jiff::civil::date(2026, 11, 2), today),
-            "Mon 2 Nov"
-        );
-        assert_eq!(
-            grid_date(jiff::civil::date(2026, 10, 30), today),
-            "Fri 30 Oct"
-        );
     }
 
     #[test]
@@ -681,23 +599,6 @@ mod tests {
 
         let now = at("2026-08-15T12:00:30.250Z", "UTC");
         assert_eq!(until_next_minute(&now), Duration::from_millis(29_800));
-    }
-
-    #[test]
-    fn hour_labels_drop_round_minutes_only_in_twelve_hour_time() {
-        for (hour, minute, expected) in [(0, 0, "00:00"), (9, 30, "09:30"), (23, 0, "23:00")] {
-            assert_eq!(hour_label(hour, minute, Format::TwentyFour), expected);
-        }
-        for (hour, minute, expected) in [
-            (0, 0, "12 am"),
-            (9, 0, "9 am"),
-            (5, 30, "5:30 am"),
-            (12, 0, "12 pm"),
-            (13, 45, "1:45 pm"),
-            (23, 0, "11 pm"),
-        ] {
-            assert_eq!(hour_label(hour, minute, Format::Twelve), expected);
-        }
     }
 
     #[test]
@@ -748,7 +649,8 @@ mod tests {
 
     #[test]
     fn zone_detail_drops_a_numeric_abbreviation_for_the_offset() {
-        // tzdb calls Ecuador "-05"; the detail reads as the grid head does.
+        // tzdb calls Ecuador "-05"; the detail gives the offset once, in our own
+        // notation.
         let now = at("2026-07-15T12:00:00Z", "America/Guayaquil");
         let detail = zone_detail(&zone("America/Guayaquil"), &now);
         assert_eq!(detail, "America/Guayaquil · UTC\u{2212}5 · standard time");
@@ -798,12 +700,8 @@ mod tests {
     }
 
     #[test]
-    fn heads_read_hours_from_here() {
+    fn a_shift_is_told_from_here() {
         let now = at("2026-07-15T12:00:00Z", "America/Guayaquil");
-        assert_eq!(shift_label(&zone("Pacific/Kiritimati"), &now), "+19");
-        assert_eq!(shift_label(&zone("Asia/Kathmandu"), &now), "+10:45");
-        assert_eq!(shift_label(&zone("America/Los_Angeles"), &now), "\u{2212}2");
-        assert_eq!(shift_label(&zone("America/Guayaquil"), &now), "±0");
         assert_eq!(
             shift_detail(&zone("America/St_Johns"), &now),
             "2 hours 30 minutes ahead of here"
@@ -829,7 +727,6 @@ mod tests {
         let now = at("2026-08-15T21:00:00Z", "UTC");
         let list = reading(&now, &zone("UTC"), Format::Twelve).time;
         assert_eq!(list, "9:00 pm");
-        assert_eq!(hour_label(21, 0, Format::Twelve), "9 pm");
-        assert_eq!(hour_label(21, 30, Format::Twelve), "9:30 pm");
+        assert_eq!(hour_mark(21, Format::Twelve), "9 pm");
     }
 }

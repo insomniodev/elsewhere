@@ -63,7 +63,7 @@ struct Segment {
     key: char,
 }
 
-const VIEWS: [Segment; 3] = [
+const VIEWS: [Segment; 2] = [
     Segment {
         view: View::List,
         id: "show-list",
@@ -77,13 +77,6 @@ const VIEWS: [Segment; 3] = [
         icon: "icons/map.svg",
         tips: ["show on a map", "showing on a map"],
         key: '2',
-    },
-    Segment {
-        view: View::Grid,
-        id: "show-grid",
-        icon: "icons/columns.svg",
-        tips: ["show as a day grid", "showing as a day grid"],
-        key: '3',
     },
 ];
 
@@ -115,15 +108,12 @@ impl Elsewhere {
             window.focus(&self.focus.views[i].clone(), cx);
         }
         self.view = to;
-        self.grid_cursor = None;
         // The map opens centred on the cities, wherever it was left.
         if to == View::Map {
             self.map_frame.set(None);
         }
-        // The grid opens on now each time, wherever it was left.
-        self.grid_at_now.set(false);
-        // Not every view has a box for an open editor, and its focus would be
-        // stranded where there is none.
+        // The map has no box for an open editor where a label found no room,
+        // and its focus would be stranded there.
         self.close_editor(window, cx);
         self.persist_settings(window, cx);
         cx.notify();
@@ -220,7 +210,7 @@ impl Elsewhere {
     }
 
     /// The last slot on the right: centring on the map, where there is no
-    /// order, and ordering everywhere else. One button either way, so the
+    /// order, and ordering on the list. One button either way, so the
     /// format toggle beside it never moves.
     fn render_order(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.view != View::Map {

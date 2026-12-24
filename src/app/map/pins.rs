@@ -150,8 +150,8 @@ impl Elsewhere {
     /// the zone, goes first: it is the reader's place.
     fn markers(&self, saved: &[u32], now: &Zoned, size: Size<Pixels>) -> Vec<Marker> {
         // At the zone's seat, so a zone no saved city is in still gets one;
-        // a zone no city keeps has nowhere to go, and the list and grid carry
-        // here alone.
+        // a zone no city keeps has nowhere to go, and the list carries here
+        // alone.
         let seat = self
             .here
             .city

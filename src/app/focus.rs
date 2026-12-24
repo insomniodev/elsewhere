@@ -12,7 +12,7 @@ use crate::theme;
 
 /// Handles outlive the elements that track them, which are rebuilt each frame.
 pub(super) struct Focus {
-    pub(super) views: [FocusHandle; 3],
+    pub(super) views: [FocusHandle; 2],
     pub(super) fit: FocusHandle,
     pub(super) format: FocusHandle,
     pub(super) by_clock: FocusHandle,
@@ -28,8 +28,6 @@ pub(super) struct Focus {
     pub(super) unpin: FocusHandle,
     pub(super) notice_action: FocusHandle,
     pub(super) notice_dismiss: FocusHandle,
-    /// One stop for the whole grid, whose arrows move a cell cursor.
-    pub(super) grid: FocusHandle,
     /// A row's, which its dot on the map shares. Kept after a removal, so
     /// focus left on a removed row is still known to have been there.
     rows: HashMap<u32, FocusHandle>,
@@ -37,7 +35,7 @@ pub(super) struct Focus {
     stops: Vec<(FocusHandle, Option<usize>)>,
     /// Where focus last stood in `stops`, for when its stop goes away.
     at: Option<usize>,
-    /// What has focus this frame, for the rows, dots and grid to ring.
+    /// What has focus this frame, for the rows and dots to ring.
     focused: Option<FocusHandle>,
     /// What had focus when the editor opened, which gets it back on close.
     pub(super) before_edit: Option<FocusHandle>,
@@ -46,7 +44,7 @@ pub(super) struct Focus {
 impl Focus {
     pub(super) fn new(cx: &mut App) -> Self {
         Self {
-            views: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
+            views: [cx.focus_handle(), cx.focus_handle()],
             fit: cx.focus_handle(),
             format: cx.focus_handle(),
             by_clock: cx.focus_handle(),
@@ -60,7 +58,6 @@ impl Focus {
             unpin: cx.focus_handle(),
             notice_action: cx.focus_handle(),
             notice_dismiss: cx.focus_handle(),
-            grid: cx.focus_handle(),
             rows: HashMap::new(),
             stops: Vec::new(),
             at: None,
@@ -88,7 +85,7 @@ pub(super) fn keyboard_only<E: InteractiveElement>(element: E) -> E {
     })
 }
 
-/// The ring a focused row or cell wears, laid over it so it takes no room.
+/// The ring a focused row wears, laid over it so it takes no room.
 pub(super) fn ring() -> Div {
     div()
         .absolute()
@@ -175,7 +172,6 @@ impl Elsewhere {
                     .iter()
                     .filter_map(|geonameid| Some((self.focus.row(*geonameid)?.clone(), None))),
             ),
-            View::Grid => stops.push((self.focus.grid.clone(), None)),
         }
         stops.extend(self.footer_stops().into_iter().map(|handle| (handle, None)));
         if self.pinned.is_some() {

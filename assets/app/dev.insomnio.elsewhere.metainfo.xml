@@ -18,7 +18,7 @@
     </p>
     <ul>
       <li>Search over 60,000 cities and keep the ones you care about</li>
-      <li>See them as a list, on a world map with the night side shaded, or side by side in an hour grid</li>
+      <li>See them as a list, or on a world map with the night side shaded</li>
       <li>Type a what-if time, or scroll over the map, to see the others follow</li>
       <li>Works offline: city and time zone data are built in</li>
       <li>Fully usable from the keyboard</li>
@@ -42,10 +42,6 @@
     <screenshot>
       <caption>The list view</caption>
       <image>https://raw.githubusercontent.com/insomniodev/elsewhere/v1.0.1/docs/list.png</image>
-    </screenshot>
-    <screenshot>
-      <caption>The hour grid, comparing every city hour by hour</caption>
-      <image>https://raw.githubusercontent.com/insomniodev/elsewhere/v1.0.1/docs/grid.png</image>
     </screenshot>
   </screenshots>
 

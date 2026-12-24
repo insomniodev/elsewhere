@@ -4,8 +4,6 @@ Check the time in other places.
 <p>
   <img src="docs/map.png" alt="The map view, with cities pinned and the night side shaded" width="536">
   <img src="docs/list.png" alt="The list view" width="282">
-  <br>
-  <img src="docs/grid.png" alt="The grid view, with each city's hours side by side" width="536">
 </p>
 
 ## Install
@@ -42,22 +40,19 @@ macOS builds are not published yet, as they are untested.
 | `Enter` | Edit the focused city's time |
 | `Delete` | Remove the focused city |
 | `Ctrl+↑` / `Ctrl+↓` | Move the focused city up / down the list |
-| `←` `→` `↑` `↓` / `Enter` | Move through / pick an hour in the grid |
-| `Ctrl+←` / `Ctrl+→` | Move the grid cursor's city left / right |
-| `Ctrl+1` / `2` / `3` | Show the list / map / grid |
+| `Ctrl+1` / `2` | Show the list / map |
 | `Ctrl+W` / `Ctrl+Q` | Close the window / quit |
 
 On macOS, `Cmd` stands in for `Ctrl` in the last two rows.
 
 The time bar, over the footer, moves the shown time. Drag or scroll it to go
 earlier or later, point at it to peek at a time, and click to hold that time.
-Or click a place's time and type another, `Ctrl`+scroll over the map, or click
-an hour in the grid.
+Or click a place's time and type another, or `Ctrl`+scroll over the map.
 
 ## Architecture
 
 - A [gpui](https://www.gpui.rs) app. `src/app/` holds the UI: the search, and
-  the list, map and grid views.
+  the list and map views.
 - `src/*.rs` holds the gpui-free logic: time readings, search, sun position,
   saved cities.
 - City, land and time zone data are TSVs in `data/`, embedded in the binary.

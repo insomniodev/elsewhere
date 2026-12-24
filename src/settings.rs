@@ -48,7 +48,7 @@ fn parse(text: &str) -> Settings {
             "view" => match value {
                 "list" => settings.view = View::List,
                 "map" => settings.view = View::Map,
-                "grid" => settings.view = View::Grid,
+                // "grid" too, a view up to 1.0.1: it opens on the list.
                 _ => {}
             },
             "order" => match value {
@@ -93,7 +93,6 @@ fn render(settings: &Settings) -> String {
     let view = match settings.view {
         View::List => "list",
         View::Map => "map",
-        View::Grid => "grid",
     };
     let order = if settings.by_clock { "clock" } else { "hand" };
     let format = match settings.format {
@@ -153,12 +152,12 @@ mod tests {
 
     #[test]
     fn parses_every_key() {
-        let text = "view = grid\norder = clock\nformat = 12\ntheme = light\n\
+        let text = "view = map\norder = clock\nformat = 12\ntheme = light\n\
                     decorations = system\nwidth = 472\nheight = 590\nx = -1200\ny = 40\n";
         assert_eq!(
             parse(text),
             Settings {
-                view: View::Grid,
+                view: View::Map,
                 by_clock: true,
                 format: Format::Twelve,
                 theme: Mode::Light,
@@ -185,6 +184,27 @@ mod tests {
                 ..Settings::default()
             }
         );
+    }
+
+    #[test]
+    fn a_saved_grid_view_opens_the_list_and_keeps_the_rest() {
+        let text = "view = grid\norder = clock\nformat = 12\ntheme = light\n\
+                    decorations = system\nwidth = 472\nheight = 590\nx = -1200\ny = 40\n";
+        let settings = parse(text);
+        assert_eq!(
+            settings,
+            Settings {
+                view: View::List,
+                by_clock: true,
+                format: Format::Twelve,
+                theme: Mode::Light,
+                system_frame: true,
+                size: Some(size(px(472.), px(590.))),
+                origin: Some(point(px(-1200.), px(40.))),
+            }
+        );
+        // And is written back as a view there is.
+        assert!(render(&settings).contains("view = list\n"));
     }
 
     #[test]

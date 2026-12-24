@@ -12,7 +12,6 @@ mod cities;
 mod clock;
 mod geo;
 mod here;
-mod hours;
 mod land;
 mod saved;
 mod search;
@@ -93,11 +92,6 @@ fn main() {
                     Some("Elsewhere"),
                 ),
                 KeyBinding::new(
-                    secondary("cmd-3", "ctrl-3"),
-                    app::ShowGrid,
-                    Some("Elsewhere"),
-                ),
-                KeyBinding::new(
                     secondary("cmd-,", "ctrl-,"),
                     app::ShowSettings,
                     Some("Elsewhere"),
@@ -107,17 +101,9 @@ fn main() {
                 KeyBinding::new("enter", app::Edit, Some("Row")),
                 KeyBinding::new("delete", app::Remove, Some("Row")),
                 KeyBinding::new("backspace", app::Remove, Some("Row")),
-                // Ctrl here and in the grid, as alt with an arrow steps the
-                // time from anywhere.
+                // Ctrl, as alt with an arrow steps the time from anywhere.
                 KeyBinding::new("ctrl-up", app::MoveUp, Some("Row")),
                 KeyBinding::new("ctrl-down", app::MoveDown, Some("Row")),
-                KeyBinding::new("left", app::CellLeft, Some("Grid")),
-                KeyBinding::new("right", app::CellRight, Some("Grid")),
-                KeyBinding::new("up", app::CellUp, Some("Grid")),
-                KeyBinding::new("down", app::CellDown, Some("Grid")),
-                KeyBinding::new("enter", app::PinCell, Some("Grid")),
-                KeyBinding::new("ctrl-left", app::MoveLeft, Some("Grid")),
-                KeyBinding::new("ctrl-right", app::MoveRight, Some("Grid")),
             ]);
             // Whatever closes the one window, the compositor included, ends
             // the app with it.

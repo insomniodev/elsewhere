@@ -13,7 +13,6 @@ mod button;
 mod drag;
 mod focus;
 mod footer;
-mod grid;
 mod here;
 mod map;
 mod notice;
@@ -52,14 +51,6 @@ actions!(pin_editor, [Commit, Cancel]);
 // On a focused row, or its dot.
 actions!(row, [Edit, Remove, MoveUp, MoveDown]);
 
-// On the focused grid, whose arrows move a cell cursor.
-actions!(
-    grid,
-    [
-        CellLeft, CellRight, CellUp, CellDown, PinCell, MoveLeft, MoveRight
-    ]
-);
-
 // Window-wide. The search picker lets escape through only when it has
 // nothing of its own to clear.
 actions!(
@@ -72,7 +63,6 @@ actions!(
         FocusPrev,
         ShowList,
         ShowMap,
-        ShowGrid,
         ShowSettings,
         Close
     ]
@@ -93,7 +83,6 @@ pub(crate) enum View {
     #[default]
     List,
     Map,
-    Grid,
 }
 
 /// A what-if time in effect.
@@ -185,20 +174,11 @@ pub struct Elsewhere {
     /// A drag on the map's body in progress. Shared with the listeners that
     /// follow the pointer outside the map.
     map_pan: Rc<Cell<Option<map::Pan>>>,
-    grid_scroll: ScrollHandle,
-    /// The grid's vertical scroll through the day.
-    grid_hours: ScrollHandle,
-    /// Whether the hours have scrolled to the shown instant since the grid
-    /// opened. Shared because the grid's canvas sets it.
-    grid_at_now: Rc<Cell<bool>>,
     /// Wheel motion over the map or the time bar that has not yet added up to
     /// a whole notch.
     scrub_carry: f32,
     /// What the pointer is doing on the time bar's track.
     pointing: time_bar::Pointing,
-    /// The grid's keyboard cursor as (column, hour). `None` starts it on
-    /// the first column at the shown hour.
-    grid_cursor: Option<(usize, usize)>,
     focus: Focus,
     /// The system's mono face for the times, if it has one.
     mono: Option<SharedString>,
@@ -295,12 +275,8 @@ impl Elsewhere {
             map_scroll: ScrollHandle::new(),
             map_frame: Rc::new(Cell::new(None)),
             map_pan: Rc::new(Cell::new(None)),
-            grid_scroll: ScrollHandle::new(),
-            grid_hours: ScrollHandle::new(),
-            grid_at_now: Rc::new(Cell::new(false)),
             scrub_carry: 0.,
             pointing: time_bar::Pointing::default(),
-            grid_cursor: None,
             focus: Focus::new(cx),
             mono: row::mono(cx),
             _tick: tick(cx),
@@ -402,7 +378,7 @@ impl Elsewhere {
         }
     }
 
-    /// The saved cities in the order every view but the map shows them.
+    /// The saved cities in the order the list shows them.
     /// Derived so the stored order stays the hand-arranged one. By clock goes
     /// by each zone's offset at the shown instant, so DST moves a city as its
     /// clock does; a zone tzdb lacks falls back to its solar offset.
@@ -624,9 +600,6 @@ impl Render for Elsewhere {
             .on_action(
                 cx.listener(|this, _: &ShowMap, window, cx| this.switch(View::Map, window, cx)),
             )
-            .on_action(
-                cx.listener(|this, _: &ShowGrid, window, cx| this.switch(View::Grid, window, cx)),
-            )
             .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
                 this.open_page(Page::Settings, window, cx)
             }))
@@ -680,10 +653,6 @@ impl Elsewhere {
             .child(div().relative().flex_1().min_h_0().map(|region| {
                 match self.view {
                     View::Map => region.child(self.render_map(&self.saved, &now, empty, cx)),
-                    View::Grid => {
-                        let read = self.read_at(&now);
-                        region.child(self.render_grid(order, read, empty, dragging, cx))
-                    }
                     View::List => {
                         region
                             .child(

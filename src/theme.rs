@@ -35,14 +35,10 @@ pub(crate) struct Palette {
     /// `yellow` stepped back: a held time where it is asleep, and the ring on
     /// the time that was set. Clears 4.5:1 on `bg`.
     pub(crate) yellow_dim: u32,
-    /// Behind the held hour in the grid: `yellow` faded, for `rgba()`.
-    pub(crate) yellow_tint: u32,
     /// Active or selected.
     pub(crate) blue: u32,
     /// Selected text: `blue` faded, for `rgba()`.
     pub(crate) selection: u32,
-    /// The real time while another is pinned: `blue` faded, for `rgba()`.
-    pub(crate) now_line: u32,
     /// Destructive actions.
     pub(crate) red: u32,
     /// The map's sun. Its own role, as a yellow dark enough for text on light
@@ -69,10 +65,8 @@ pub(crate) const DARK: Palette = Palette {
     awake: 0x4a5262,
     yellow: 0xebc275,
     yellow_dim: 0x937a50,
-    yellow_tint: 0xebc27514,
     blue: 0x5ab0f6,
     selection: 0x5ab0f640,
-    now_line: 0x5ab0f699,
     red: 0xef5f6b,
     sun: 0xebc275,
 };
@@ -103,11 +97,8 @@ pub(crate) const LIGHT: Palette = Palette {
     yellow: 0x8c5a00,
     // Greyer rather than much lighter, which would not clear 4.5:1.
     yellow_dim: 0x846b46,
-    // The bright amber, as tinting with the text color goes muddy.
-    yellow_tint: 0xf0b84238,
     blue: 0x1a69bb,
     selection: 0x1a69bb38,
-    now_line: 0x1a69bb99,
     red: 0xc22a39,
     sun: 0xe0a020,
 };

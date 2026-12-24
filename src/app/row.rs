@@ -9,7 +9,7 @@ use jiff::Zoned;
 use jiff::tz::TimeZone;
 
 use super::button::Button;
-use super::drag::{DragRow, Edge, drop_target};
+use super::drag::{DragRow, drop_target};
 use super::focus::{keyboard_only, ring};
 use super::here::{hint, tag};
 use super::notice::{Kind, Notice};
@@ -58,8 +58,7 @@ const EDGE: Pixels = px(2.);
 /// The remove button's room once slid open: the button and the row's gap.
 const REMOVE: Pixels = px(36.);
 
-/// The remove button's side where it rides a line of small text: a map
-/// label, a grid head.
+/// The remove button's side where it rides a map label's small text.
 pub(super) const REMOVE_SMALL: Pixels = px(16.);
 
 /// Critically damped, so the slide eases out without a bounce, and settles
@@ -103,7 +102,7 @@ pub(super) fn mono(cx: &App) -> Option<SharedString> {
 /// before it shows its line, live only while `open`; the rest wear it unlit,
 /// so all keep one pitch.
 fn item(open: bool) -> Div {
-    drop_target(div(), Edge::Top, open).pb(GAP)
+    drop_target(div(), open).pb(GAP)
 }
 
 /// The line a row's name and time share.
@@ -187,37 +186,23 @@ impl Elsewhere {
     }
 
     /// Ctrl+↑/↓ on a focused row: the keyboard's drag, so in the hand order
-    /// only.
+    /// only, and nothing at either end.
     fn shift(&mut self, geonameid: u32, up: bool, cx: &mut Context<Self>) {
-        let Some(to) = self.swap_saved(geonameid, up, cx) else {
+        if self.by_clock {
+            return;
+        }
+        let Some(at) = self.saved.iter().position(|id| *id == geonameid) else {
             return;
         };
-        self.saved_scroll
-            .scroll_to_item(to + usize::from(self.here.city.is_none()));
-        cx.notify();
-    }
-
-    /// Swaps a saved city with its neighbour, earlier or later in the hand
-    /// order, and persists it. The keyboard's drag, so a no-op by clock or
-    /// at either end; otherwise its new index.
-    pub(super) fn swap_saved(
-        &mut self,
-        geonameid: u32,
-        earlier: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<usize> {
-        if self.by_clock {
-            return None;
-        }
-        let at = self.saved.iter().position(|id| *id == geonameid)?;
-        let to = if earlier {
-            at.checked_sub(1)?
-        } else {
-            Some(at + 1).filter(|to| *to < self.saved.len())?
+        let to = if up { at.checked_sub(1) } else { Some(at + 1) };
+        let Some(to) = to.filter(|to| *to < self.saved.len()) else {
+            return;
         };
         self.saved.swap(at, to);
         self.persist(cx);
-        Some(to)
+        self.saved_scroll
+            .scroll_to_item(to + usize::from(self.here.city.is_none()));
+        cx.notify();
     }
 
     /// Scrolls the list to the row on its next frame and washes it briefly,
@@ -714,9 +699,9 @@ impl Elsewhere {
             )
     }
 
-    /// For the map's labels and the grid's heads. Shown only while `group`
-    /// is hovered, which has to contain it, so it is only ever clicked in
-    /// sight; a focused dot has Delete instead.
+    /// For the map's labels. Shown only while `group` is hovered, which has to
+    /// contain it, so it is only ever clicked in sight; a focused dot has
+    /// Delete instead.
     pub(super) fn render_remove_small(
         &self,
         geonameid: u32,
