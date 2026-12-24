@@ -193,7 +193,13 @@ impl Elsewhere {
             Some(_) => self.focus.page.clone(),
             None => self.picker.focus_handle(cx),
         };
-        if focused != rest && self.focus.stops.iter().any(|(handle, _)| *handle == focused) {
+        if focused != rest
+            && self
+                .focus
+                .stops
+                .iter()
+                .any(|(handle, _)| *handle == focused)
+        {
             window.focus(&rest, cx);
         }
     }
