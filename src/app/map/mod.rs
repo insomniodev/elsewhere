@@ -285,12 +285,16 @@ impl Elsewhere {
                     // lands.
                     window.request_animation_frame();
                 }
-                Bounds {
+                let rect = Bounds {
                     origin: bounds.origin + rect.origin,
                     size: rect.size,
-                }
+                };
+                // Where the map ends in view, short of its own end under a
+                // notice.
+                let foot = rect.bottom().min(region.bottom());
+                (rect, foot)
             },
-            move |_bounds, rect: Bounds<Pixels>, window, cx| {
+            move |_bounds, (rect, foot): (Bounds<Pixels>, Pixels), window, cx| {
                 let at = |place: LonLat| {
                     let (x, y) = geo::project(place);
                     point(
@@ -315,18 +319,21 @@ impl Elsewhere {
                     window.paint_path(path, rgba(theme::palette().night));
                 }
 
+                // The ticks and the hours stand at the foot of what shows, so
+                // a notice raises them for as long as it covers the map's own.
                 let mut lon = -180.0;
                 while lon < 180.0 {
                     let x = at(LonLat { lon, lat: 0.0 }).x;
                     window.paint_quad(fill(
-                        Bounds::new(point(x - px(0.5), rect.bottom() - TICK), size(px(1.), TICK)),
+                        Bounds::new(point(x - px(0.5), foot - TICK), size(px(1.), TICK)),
                         rgb(theme::palette().surface_strong),
                     ));
                     lon += geo::ZONE_STEP;
                 }
 
                 // The bottom edge runs through open ocean, where the zones are
-                // the plain nautical ones.
+                // the plain nautical ones, as they mostly still are where a
+                // notice raises it.
                 let font = window.text_style().font();
                 let lines: Vec<_> = hours
                     .map(|zone| {
@@ -382,7 +389,7 @@ impl Elsewhere {
                     if left < shown.left() || left + line.width > shown.right() {
                         continue;
                     }
-                    let origin = point(left, rect.bottom() - TICK - HOUR_GAP - HOUR_LINE);
+                    let origin = point(left, foot - TICK - HOUR_GAP - HOUR_LINE);
                     // A label that fails to paint is only a label missing.
                     line.paint(origin, HOUR_LINE, TextAlign::Left, None, window, cx)
                         .ok();
