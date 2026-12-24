@@ -368,10 +368,9 @@ impl Elsewhere {
                         .justify_end()
                         .px(px(6.))
                         .when_some(self.mono.clone(), Styled::font_family)
-                        .when_some(
-                            self.pinned.as_ref().map(|pin| pin.accent().text),
-                            |cell, text| cell.text_color(rgb(text)),
-                        )
+                        .when(self.pinned.is_some(), |cell| {
+                            cell.text_color(rgb(theme::palette().yellow))
+                        })
                         .child(time),
                 ),
         )
@@ -552,10 +551,9 @@ impl Elsewhere {
                                             .px(px(6.))
                                             .rounded_md()
                                             .when_some(self.mono.clone(), Styled::font_family)
-                                            .when_some(
-                                                self.pinned.as_ref().map(|pin| pin.accent().text),
-                                                |cell, text| cell.text_color(rgb(text)),
-                                            )
+                                            .when(self.pinned.is_some(), |cell| {
+                                                cell.text_color(rgb(theme::palette().yellow))
+                                            })
                                             .when(known, |cell| {
                                                 cell.cursor_pointer()
                                                     .hover(|style| {

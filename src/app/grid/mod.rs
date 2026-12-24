@@ -338,10 +338,11 @@ impl Elsewhere {
     /// corner. "today" is by the real clock, so a pinned day reads as a date.
     fn render_date(&self, now: &Zoned) -> impl IntoElement + use<> {
         let today = Zoned::now().with_time_zone(now.time_zone().clone()).date();
-        let color = self
-            .pinned
-            .as_ref()
-            .map_or(theme::palette().text_muted, |pin| pin.accent().text);
+        let color = if self.pinned.is_some() {
+            theme::palette().yellow
+        } else {
+            theme::palette().text_muted
+        };
         div()
             .absolute()
             .top_0()
@@ -465,10 +466,11 @@ impl Elsewhere {
         let instant = shown.unwrap_or(at).clone();
         let local = instant.with_time_zone(zone.clone());
         let label = clock::hour_label(local.hour(), local.minute(), self.format);
-        let bright = self
-            .pinned
-            .as_ref()
-            .map_or(theme::palette().text, |pin| pin.accent().text);
+        let bright = if self.pinned.is_some() {
+            theme::palette().yellow
+        } else {
+            theme::palette().text
+        };
         let slot = slot
             .when(shown.is_some(), |slot| slot.text_color(rgb(bright)))
             .children(begins.map(|date| {
@@ -544,9 +546,10 @@ impl Elsewhere {
             .top(ROW * i as f32 + (ROW - BAR) / 2.)
             .h(BAR)
             .rounded_md()
-            .map(|bar| match &self.pinned {
-                Some(pin) => bar.bg(rgba(pin.accent().tint)),
-                None => bar.bg(rgb(theme::palette().surface)),
+            .bg(if self.pinned.is_some() {
+                rgba(theme::palette().yellow_tint)
+            } else {
+                rgb(theme::palette().surface)
             })
     }
 

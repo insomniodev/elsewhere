@@ -326,10 +326,9 @@ impl Elsewhere {
                 })
                 .text_size(time_size())
                 .when_some(self.mono.clone(), Styled::font_family)
-                .when_some(
-                    self.pinned.as_ref().map(|pin| pin.accent().text),
-                    |cell, text| cell.text_color(rgb(text)),
-                )
+                .when(self.pinned.is_some(), |cell| {
+                    cell.text_color(rgb(theme::palette().yellow))
+                })
                 .child(marker.time.clone())
                 .when_some(editable, |cell, geonameid| {
                     cell.cursor_pointer()

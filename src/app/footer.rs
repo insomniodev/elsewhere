@@ -322,7 +322,6 @@ impl Elsewhere {
             None => format!("viewing {} here", read(&self.here.zone)),
         };
         let live = clock::reading(&real, &self.here.zone, self.format).time;
-        let accent = pin.accent();
         Some(
             div()
                 .flex()
@@ -334,10 +333,10 @@ impl Elsewhere {
                 .px_2()
                 .rounded_md()
                 .border_1()
-                .border_color(rgba(accent.edge))
-                .bg(rgba(accent.tint))
+                .border_color(rgba(theme::palette().yellow_edge))
+                .bg(rgba(theme::palette().yellow_tint))
                 .text_xs()
-                .text_color(rgb(accent.text))
+                .text_color(rgb(theme::palette().yellow))
                 // In a narrow window the real time gives way before the
                 // what-if, and both before the way back.
                 .child(

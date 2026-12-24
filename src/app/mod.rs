@@ -105,37 +105,12 @@ pub(crate) struct Pin {
     pub(crate) at: Zoned,
 }
 
-/// A what-if time's readings, banner fill and banner edge; the last two carry
-/// their alpha.
-pub(crate) struct Accent {
-    pub(crate) text: u32,
-    pub(crate) tint: u32,
-    pub(crate) edge: u32,
-}
-
 impl Pin {
     /// A pin outlives its row's removal by reading as here, which keeps the
     /// instant the user was looking at rather than dropping back to now.
     pub(crate) fn forget(&mut self, geonameid: u32) {
         if self.anchor == Some(geonameid) {
             self.anchor = None;
-        }
-    }
-
-    /// Typed and scrubbed times differ in color so they read apart at a glance.
-    pub(crate) fn accent(&self) -> Accent {
-        let palette = theme::palette();
-        match self.anchor {
-            Some(_) => Accent {
-                text: palette.yellow,
-                tint: palette.yellow_tint,
-                edge: palette.yellow_edge,
-            },
-            None => Accent {
-                text: palette.purple,
-                tint: palette.purple_tint,
-                edge: palette.purple_edge,
-            },
         }
     }
 }
