@@ -507,7 +507,7 @@ impl Elsewhere {
                 let Some(city) = self.index.city(id) else {
                     return slot;
                 };
-                // With the day tag the list would give it.
+                // With its day where that is not the one laid out.
                 let tip = match clock::reading(&instant, zone, self.format).day {
                     Some(day) => format!("{label} in {} · {day}", city.name),
                     None => format!("{label} in {}", city.name),

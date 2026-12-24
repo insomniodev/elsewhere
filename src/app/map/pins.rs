@@ -149,6 +149,7 @@ impl Elsewhere {
     /// the one the user arranged. Here's own marker, when no saved city is in
     /// the zone, goes first: it is the reader's place.
     fn markers(&self, saved: &[u32], now: &Zoned, size: Size<Pixels>) -> Vec<Marker> {
+        let said = self.said(now);
         // At the zone's seat, so a zone no saved city is in still gets one;
         // a zone no city keeps has nowhere to go, and the list and grid carry
         // here alone.
@@ -160,14 +161,14 @@ impl Elsewhere {
             .flatten()
             .and_then(|geonameid| self.index.city(geonameid))
             .map(|city| {
-                let time = clock::reading(now, &self.here.zone, self.format).time;
+                let reading = clock::reading(&said, &self.here.zone, self.format);
                 Marker {
                     geonameid: None,
                     centre: centre(city.longitude, city.latitude, size),
                     tip: self.here_detail(now),
                     name: self.here.name.clone(),
-                    time,
-                    day: None,
+                    time: reading.time,
+                    day: reading.day,
                     known: true,
                     home: true,
                 }
@@ -176,7 +177,7 @@ impl Elsewhere {
         let cities = saved.iter().filter_map(|geonameid| {
             let city = self.index.city(*geonameid)?;
             let zone = self.zones.get(&city.timezone);
-            let reading = zone.map(|zone| clock::reading(now, zone, self.format));
+            let reading = zone.map(|zone| clock::reading(&said, zone, self.format));
             let known = reading.is_some();
             let (time, day) = match reading {
                 Some(reading) => (reading.time, reading.day),

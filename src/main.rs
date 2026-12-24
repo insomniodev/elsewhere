@@ -18,6 +18,7 @@ mod saved;
 mod search;
 mod settings;
 mod theme;
+mod waking;
 mod zones;
 
 /// Wayland app id and X11 class; `assets/app/<APP_ID>.desktop` is named after it.

@@ -3,33 +3,49 @@ use std::time::Duration;
 use gpui::{
     AnimationExt, App, Context, Div, ElementId, Entity, Focusable, HoverListenerMode, Pixels,
     SharedString, SpringAnimation, SpringConfig, Stateful, Window, deferred, div, prelude::*, px,
-    rgb, rgba,
+    relative, rgb, rgba,
 };
 use jiff::Zoned;
+use jiff::tz::TimeZone;
 
 use super::button::Button;
 use super::drag::{DragRow, Edge, drop_target};
 use super::focus::{keyboard_only, ring};
 use super::here::{hint, tag};
 use super::notice::{Kind, Notice};
-use super::text_input::TextInput;
+use super::text_input::{PAD, TextInput};
 use super::tooltip::Tooltip;
 use super::{Cancel, Commit, Edit, Elsewhere, MoveDown, MoveUp, Pin, Remove};
 use crate::clock;
 use crate::theme;
+use crate::waking;
 
 /// Fixed so the reading and the editor share a box and a row does not reflow
 /// as its digits change. The longest reading in a 0.6em mono at 16px, which
-/// every face on the list is, plus the text input's 6px padding either
-/// side, so the editor hugs the digits.
+/// every face on the list is, plus the text input's padding either side, so
+/// the editor hugs the digits.
 fn time_width(format: clock::Format) -> Pixels {
-    px(format.glyphs() as f32 * 9.6 + 12.)
+    px(format.glyphs() as f32 * 9.6) + PAD * 2.
 }
 
-/// Also the row's height: the text input's, reserved even while it is
-/// closed so opening it does not push the list down. The honest fix is a
-/// shorter input.
-const TIME_HEIGHT: Pixels = px(36.);
+/// A reading's line and the padding above and below it, which the editor
+/// takes too: one box, a little shorter than the row's line, so it opens
+/// where the reading was and moves nothing.
+const TIME_LINE: Pixels = px(20.);
+const TIME_PAD: Pixels = px(3.);
+
+/// The name and time's line, which the hover wash and focus ring fill.
+const LINE: Pixels = px(30.);
+
+/// Over the line. With the pixel the insertion line keeps, 7 in all.
+const LEAD: Pixels = px(6.);
+
+/// The day strip, and its room under the line. The playhead stands proud of
+/// it by `PROUD` above and below.
+const STRIP: Pixels = px(4.);
+const STRIP_GAP: Pixels = px(5.);
+const PLAYHEAD: Pixels = px(2.);
+const PROUD: Pixels = px(3.);
 
 /// The label's inset from the hover wash's edge. The wash cannot hang out
 /// into the window padding: the list is a scroll container and clips on both
@@ -37,7 +53,7 @@ const TIME_HEIGHT: Pixels = px(36.);
 const WASH: Pixels = px(8.);
 
 /// The time's inset from the row's right edge, which with the text
-/// input's 6px makes the digits' inset the label's.
+/// input's padding makes the digits' inset the label's.
 const EDGE: Pixels = px(2.);
 
 /// The remove button's room once slid open: the button and the row's gap.
@@ -51,7 +67,8 @@ pub(super) const REMOVE_SMALL: Pixels = px(16.);
 /// in about 120ms.
 const SLIDE: SpringConfig = SpringConfig::new(1600., 80., 1.);
 
-/// Either side of the rule between rows.
+/// Between rows. Under the last one too, where the playhead would otherwise
+/// be cut by the list's edge.
 const GAP: Pixels = px(6.);
 
 /// Long enough to notice a removal was a mistake, short enough that the
@@ -81,6 +98,34 @@ pub(super) fn mono(cx: &App) -> Option<SharedString> {
     MONO.iter()
         .find(|family| installed.iter().any(|name| name == *family))
         .map(|family| SharedString::from(*family))
+}
+
+/// What each of the list's items is set in. A row's top edge is where a drop
+/// before it shows its line, live only while `open`; the rest wear it unlit,
+/// so all keep one pitch.
+fn item(open: bool) -> Div {
+    drop_target(div(), Edge::Top, open).pb(GAP)
+}
+
+/// The line a row's name and time share.
+fn line() -> Div {
+    div()
+        .relative()
+        .h(LINE)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .pl(WASH)
+        .pr(EDGE)
+        .rounded_md()
+}
+
+/// A day tag beside a time, pulled in over the padding the time's box has
+/// around its digits, so the gap is told from them. That box shows only as a
+/// ring, on the one time whose date is never tagged, or under the pointer.
+fn day_tag(day: String) -> Div {
+    tag(day).mr(-PAD)
 }
 
 impl Elsewhere {
@@ -202,7 +247,11 @@ impl Elsewhere {
         cx: &mut Context<Self>,
     ) {
         // Filled before `retime` observes, so opening pins nothing.
-        let input = cx.new(|cx| TextInput::new(current.clone(), cx).with_text(current));
+        let input = cx.new(|cx| {
+            TextInput::new(current.clone(), cx)
+                .with_text(current)
+                .sized(TIME_LINE, TIME_PAD)
+        });
         // Not over one already open, which is still the editor's own pin
         // and focus.
         if self.editing.is_none() {
@@ -301,23 +350,24 @@ impl Elsewhere {
             .on_action(cx.listener(Self::commit))
             .on_action(cx.listener(Self::cancel))
             .w(time_width(self.format))
-            .h(TIME_HEIGHT)
             .child(
                 div()
-                    .size_full()
+                    .w_full()
                     .when_some(self.mono.clone(), Styled::font_family)
                     .child(input.clone()),
             )
-            // Floated so the rows hold still: it overlaps the next row's
-            // right end for as long as the text is wrong, and deferred so it
-            // paints over that row and past the list's clip under the last.
+            // Floated so the rows hold still: it covers the strip's right end
+            // for as long as the text is wrong, out to the row's edge so no
+            // stub of the strip shows past it, and deferred so it paints
+            // past the list's clip under the last row.
             .when(invalid, |editor| {
                 editor.child(deferred(
                     div()
                         .absolute()
                         .top_full()
-                        .right_0()
-                        .px_1()
+                        .right(-EDGE)
+                        .pl_1()
+                        .pr(EDGE + PAD)
                         .rounded_sm()
                         .bg(rgb(theme::palette().bg))
                         .whitespace_nowrap()
@@ -330,12 +380,7 @@ impl Elsewhere {
 
     /// Set where the first saved row will go.
     pub(super) fn render_empty(&self) -> impl IntoElement + use<> {
-        div()
-            .h(TIME_HEIGHT)
-            .flex()
-            .items_center()
-            .pl(WASH)
-            .child(hint())
+        item(false).pt(LEAD).child(line().child(hint()))
     }
 
     /// Here's own row while no saved city is in the zone: first, and neither
@@ -343,51 +388,117 @@ impl Elsewhere {
     /// time reads like a row's but does not open the editor, which edits
     /// saved cities.
     pub(super) fn render_here_row(&self, now: &Zoned) -> impl IntoElement + use<> {
-        let time = clock::reading(now, &self.here.zone, self.format).time;
-        div().pb(GAP).child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .pl(WASH)
-                .pr(EDGE)
-                .child(self.render_name(
-                    "name-here".into(),
-                    self.here.name.clone(),
-                    self.here_detail(now),
-                    true,
-                    now,
-                ))
-                .child(
-                    div()
-                        .w(time_width(self.format))
-                        .h(TIME_HEIGHT)
-                        .flex()
-                        .items_center()
-                        .justify_end()
-                        .px(px(6.))
-                        .when_some(self.mono.clone(), Styled::font_family)
-                        .when(self.pinned.is_some(), |cell| {
-                            cell.text_color(rgb(theme::palette().yellow))
-                        })
-                        .child(time),
-                ),
-        )
+        let zone = &self.here.zone;
+        let reading = clock::reading(&self.said(now), zone, self.format);
+        let awake = waking::is_awake(zone, now.timestamp());
+        item(false)
+            .pt(LEAD)
+            .flex()
+            .flex_col()
+            .gap(STRIP_GAP)
+            .child(
+                line()
+                    .child(self.render_name(
+                        "name-here".into(),
+                        self.here.name.clone(),
+                        self.here_detail(now),
+                        true,
+                        awake,
+                        now,
+                    ))
+                    .children(reading.day.map(day_tag))
+                    .child(
+                        div()
+                            .w(time_width(self.format))
+                            .flex()
+                            .justify_end()
+                            .child(self.time_box(awake).child(reading.time)),
+                    ),
+            )
+            .child(self.render_strip(Some(zone), now))
     }
 
-    /// The name with the "here" mark beside it when it is here. The mark goes
-    /// next to the name rather than out by the time with the day tag, as the
-    /// name is what it describes. Hovering the name gives `detail`, and shows
-    /// the whole label when it is cut short.
+    /// A reading's box, around its digits, in the color of its state: a held
+    /// time is amber and a live one plain, and either steps back where it is
+    /// asleep.
+    fn time_box(&self, awake: bool) -> Div {
+        let palette = theme::palette();
+        let color = match (self.pinned.is_some(), awake) {
+            (false, true) => palette.text,
+            (false, false) => palette.text_faint,
+            (true, true) => palette.yellow,
+            (true, false) => palette.yellow_dim,
+        };
+        div()
+            .relative()
+            // The text input's, so the digits hold still when the editor
+            // opens.
+            .px(PAD)
+            .py(TIME_PAD)
+            .line_height(TIME_LINE)
+            .rounded_md()
+            .when_some(self.mono.clone(), Styled::font_family)
+            .text_color(rgb(color))
+    }
+
+    /// The place's waking day under its line, over the 24 hours every strip
+    /// shares, and the moment as a playhead that never moves. A zone that did
+    /// not resolve has the playhead alone.
+    fn render_strip(&self, zone: Option<&TimeZone>, now: &Zoned) -> impl IntoElement + use<> {
+        let palette = theme::palette();
+        let spans = zone.map_or_else(Vec::new, |zone| {
+            waking::Window::around(now.timestamp()).awake(zone)
+        });
+        let playhead = match self.pinned {
+            Some(_) => palette.yellow,
+            None => palette.blue,
+        };
+        div()
+            .relative()
+            .h(STRIP)
+            .rounded(STRIP / 2.)
+            .bg(rgb(palette.strip))
+            .children(spans.into_iter().map(|span| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(relative(span.start))
+                    .w(relative(span.end - span.start))
+                    .rounded(STRIP / 2.)
+                    .bg(rgb(palette.awake))
+            }))
+            .child(
+                div()
+                    .absolute()
+                    .top(-PROUD)
+                    .bottom(-PROUD)
+                    .left(relative(waking::MOMENT))
+                    .ml(-PLAYHEAD / 2.)
+                    .w(PLAYHEAD)
+                    .rounded(PLAYHEAD / 2.)
+                    .bg(rgb(playhead)),
+            )
+    }
+
+    /// The name, stepped back where it is asleep, with the "here" mark beside
+    /// it when it is here. The mark goes next to the name rather than out by
+    /// the time with the day tag, as the name is what it describes. Hovering
+    /// the name gives `detail`, and shows the whole label when it is cut short.
     fn render_name(
         &self,
         id: ElementId,
         name: String,
         detail: String,
         here: bool,
+        awake: bool,
         now: &Zoned,
     ) -> impl IntoElement + use<> {
+        let color = if awake {
+            theme::palette().text_muted
+        } else {
+            theme::palette().text_faint
+        };
         div()
             .flex_1()
             .min_w_0()
@@ -400,7 +511,7 @@ impl Elsewhere {
                     .id(id)
                     .min_w_0()
                     .truncate()
-                    .text_color(rgb(theme::palette().text_muted))
+                    .text_color(rgb(color))
                     .tooltip(Tooltip::text(detail))
                     .child(name),
             )
@@ -414,8 +525,6 @@ impl Elsewhere {
         geonameid: u32,
         now: &Zoned,
         dragging: bool,
-        first: bool,
-        last: bool,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let city = self.index.city(geonameid)?;
@@ -424,30 +533,60 @@ impl Elsewhere {
         let label = self.index.label(city);
         let zone = self.zones.get(&city.timezone);
         let detail = clock::city_detail(&label, zone, now);
-        let reading = zone.map(|zone| clock::reading(now, zone, self.format));
+        let reading = zone.map(|zone| clock::reading(&self.said(now), zone, self.format));
+        // Nobody can say that a place whose zone is unknown is asleep.
+        let awake = zone.is_none_or(|zone| waking::is_awake(zone, now.timestamp()));
+        let hovered = self.hovered == Some(geonameid);
+        let anchor = self
+            .pinned
+            .as_ref()
+            .is_some_and(|pin| pin.anchor == Some(geonameid));
         // Only a row whose zone resolved can anchor a pin.
         let known = reading.is_some();
         let (time, day) = match reading {
             Some(reading) => (reading.time, reading.day),
             None => (clock::UNKNOWN.to_string(), None),
         };
-        // The rule above a row doubles as the insertion line, live only in the
-        // hand-arranged order; by-clock rows do not drag, as a drop between
-        // them would move nothing.
-        // The first row wears it transparent, so a drop before it has a line
-        // to show. No inset at the list's ends, with nothing to space from.
-        let target = drop_target(div(), Edge::Top, !self.by_clock)
-            .when(!first, |row| {
-                row.border_color(rgb(theme::palette().surface))
-            })
-            .py(GAP)
-            .when(first, |row| row.pt_0())
-            .when(last, |row| row.pb_0())
-            .when(!self.by_clock, |row| {
-                row.on_drop(cx.listener(move |this, row: &DragRow, _window, cx| {
-                    this.drop(row.geonameid, Some(geonameid), cx)
-                }))
-            });
+        // Dropped on, a row takes the other before it, in the hand-arranged
+        // order only; by-clock rows do not drag, as a drop between them would
+        // move nothing.
+        let target = item(!self.by_clock).when(!self.by_clock, |row| {
+            row.on_drop(cx.listener(move |this, row: &DragRow, _window, cx| {
+                this.drop(row.geonameid, Some(geonameid), cx)
+            }))
+        });
+        let time_cell = match &self.editing {
+            Some((editing, input)) if *editing == geonameid => {
+                self.render_editor(input, cx).into_any_element()
+            }
+            // The cell is fixed so the column lines up; the box hugs the
+            // digits so the hover wash and the anchor's ring sit around them,
+            // and the editor opens over it.
+            _ => div()
+                .w(time_width(self.format))
+                .flex()
+                .justify_end()
+                .child(
+                    self.time_box(awake)
+                        .id(("time", geonameid as usize))
+                        .when(known, |cell| {
+                            cell.cursor_pointer()
+                                .hover(|style| style.bg(rgb(theme::palette().surface)))
+                                .on_click(cx.listener({
+                                    let time = time.clone();
+                                    move |this, _event, window, cx| {
+                                        this.edit(geonameid, time.clone(), window, cx)
+                                    }
+                                }))
+                        })
+                        .child(time.clone())
+                        // Whose clock the held moment was said in.
+                        .when(anchor, |cell| {
+                            cell.child(ring().border_color(rgb(theme::palette().yellow_dim)))
+                        }),
+                )
+                .into_any_element(),
+        };
         Some(
             target.child(
                 keyboard_only(div().id(("row", geonameid as usize)).track_focus(&focus))
@@ -469,21 +608,12 @@ impl Elsewhere {
                     .on_action(cx.listener(move |this, _: &MoveDown, _window, cx| {
                         this.shift(geonameid, false, cx)
                     }))
-                    .relative()
+                    .pt(LEAD)
                     .flex()
-                    .flex_row()
-                    .gap_2()
-                    .items_center()
-                    .group("row")
-                    .pl(WASH)
-                    .pr(EDGE)
-                    .rounded_md()
-                    // Not a click target: the wash shows the row is live for
-                    // its remove button and as a drag handle, so only the time
-                    // and the button take a pointer cursor. The name's tooltip
-                    // says what the row is.
-                    .hover(|style| style.bg(rgba(theme::palette().wash)))
-                    // As the wash does, which a key press does not lift.
+                    .flex_col()
+                    .gap(STRIP_GAP)
+                    // By the pointer alone, so a key press lifts neither the
+                    // wash nor the remove button from under it.
                     .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
                     .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
                         if *hovered {
@@ -493,9 +623,6 @@ impl Elsewhere {
                         }
                         cx.notify();
                     }))
-                    .when(self.revealed == Some(geonameid), |row| {
-                        row.bg(rgba(theme::palette().wash))
-                    })
                     // The whole row is the handle; there is no grip.
                     .when(!self.by_clock, |row| {
                         row.cursor_grab().on_drag(
@@ -509,79 +636,42 @@ impl Elsewhere {
                     .when(dragging && self.drag == Some(geonameid), |row| {
                         row.opacity(0.4)
                     })
-                    // A flex item's automatic minimum is its content, so a long
-                    // label would shove the time past the right edge. `min_w_0`
-                    // lets it give way and truncate instead.
-                    .child(self.render_name(
-                        ("name", geonameid as usize).into(),
-                        label,
-                        detail,
-                        self.here.city == Some(geonameid),
-                        now,
-                    ))
-                    .children(day.map(tag))
-                    // One box with no gap, so a closed remove button leaves
-                    // none behind.
                     .child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .child(match &self.editing {
-                                Some((editing, input)) if *editing == geonameid => {
-                                    self.render_editor(input, cx).into_any_element()
-                                }
-                                // The cell is fixed so the column lines up; the pill
-                                // hugs the digits so the hover wash sits under them, at
-                                // the full height the editor opens into.
-                                _ => div()
-                                    .w(time_width(self.format))
-                                    .h(TIME_HEIGHT)
-                                    .flex()
-                                    .justify_end()
-                                    .child(
-                                        div()
-                                            .id(("time", geonameid as usize))
-                                            .h_full()
-                                            .flex()
-                                            .items_center()
-                                            // The text input's inset, so the digits
-                                            // hold still when the editor opens.
-                                            .px(px(6.))
-                                            .rounded_md()
-                                            .when_some(self.mono.clone(), Styled::font_family)
-                                            .when(self.pinned.is_some(), |cell| {
-                                                cell.text_color(rgb(theme::palette().yellow))
-                                            })
-                                            .when(known, |cell| {
-                                                cell.cursor_pointer()
-                                                    .hover(|style| {
-                                                        style.bg(rgb(theme::palette().surface))
-                                                    })
-                                                    .on_click(cx.listener({
-                                                        let time = time.clone();
-                                                        move |this, _event, window, cx| {
-                                                            this.edit(
-                                                                geonameid,
-                                                                time.clone(),
-                                                                window,
-                                                                cx,
-                                                            )
-                                                        }
-                                                    }))
-                                            })
-                                            .child(time.clone()),
-                                    )
-                                    .into_any_element(),
+                        line()
+                            // Not a click target: the wash shows the row is
+                            // live for its remove button and as a drag handle,
+                            // so only the time and the button take a pointer
+                            // cursor. The name's tooltip says what the row is.
+                            .when(hovered || self.revealed == Some(geonameid), |line| {
+                                line.bg(rgba(theme::palette().wash))
                             })
-                            .child(self.render_remove(
-                                geonameid,
-                                focused || self.hovered == Some(geonameid),
-                                cx,
-                            )),
+                            // A flex item's automatic minimum is its content,
+                            // so a long label would shove the time past the
+                            // right edge. `min_w_0` lets it give way and
+                            // truncate instead.
+                            .child(self.render_name(
+                                ("name", geonameid as usize).into(),
+                                label,
+                                detail,
+                                self.here.city == Some(geonameid),
+                                awake,
+                                now,
+                            ))
+                            .children(day.map(day_tag))
+                            // One box with no gap, so a closed remove button
+                            // leaves none behind.
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .child(time_cell)
+                                    .child(self.render_remove(geonameid, focused || hovered, cx)),
+                            )
+                            .when(focused, |line| line.child(ring())),
                     )
-                    .when(focused, |row| row.child(ring())),
+                    .child(self.render_strip(zone, now)),
             ),
         )
     }
@@ -613,7 +703,7 @@ impl Elsewhere {
                     .build()
                     .flex_none()
                     // The time's, so the two hover washes match.
-                    .h(TIME_HEIGHT),
+                    .h(TIME_LINE + TIME_PAD * 2.),
             )
             // A row new to the list starts at rest rather than sliding shut.
             .with_spring(

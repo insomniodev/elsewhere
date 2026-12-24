@@ -26,8 +26,15 @@ pub(crate) struct Palette {
     pub(crate) text_faint: u32,
     pub(crate) text_muted: u32,
     pub(crate) text: u32,
+    /// A row's day strip where its place is asleep: a step off `bg`.
+    pub(crate) strip: u32,
+    /// The stretch of a strip its place is awake.
+    pub(crate) awake: u32,
     /// A held time, however it was set: `blue` means now, this means held.
     pub(crate) yellow: u32,
+    /// `yellow` stepped back: a held time where it is asleep, and the ring on
+    /// the time that was set. Clears 4.5:1 on `bg`.
+    pub(crate) yellow_dim: u32,
     /// The pin banner's fill and edge, with alpha, for `rgba()`.
     pub(crate) yellow_tint: u32,
     pub(crate) yellow_edge: u32,
@@ -59,7 +66,10 @@ pub(crate) const DARK: Palette = Palette {
     text_faint: 0x828997,
     text_muted: 0xabb2bf,
     text: 0xd7dae0,
+    strip: 0x171c25,
+    awake: 0x4a5262,
     yellow: 0xebc275,
+    yellow_dim: 0x937a50,
     yellow_tint: 0xebc27514,
     yellow_edge: 0xebc27540,
     blue: 0x5ab0f6,
@@ -89,7 +99,12 @@ pub(crate) const LIGHT: Palette = Palette {
     text_faint: 0x5c6472,
     text_muted: 0x3f4755,
     text: 0x1e242e,
+    // Both as far from `bg` as on dark.
+    strip: 0xe8ecf2,
+    awake: 0x98a2b2,
     yellow: 0x8c5a00,
+    // Greyer rather than much lighter, which would not clear 4.5:1.
+    yellow_dim: 0x846b46,
     // The bright amber, as tinting with the text color goes muddy.
     yellow_tint: 0xf0b84238,
     yellow_edge: 0xb47a1480,

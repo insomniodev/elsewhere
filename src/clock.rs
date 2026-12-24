@@ -28,7 +28,7 @@ impl Format {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Reading {
     pub time: String,
-    /// Set when the date there differs from home's.
+    /// The weekday there, set when the date is not the one it is read from.
     pub day: Option<String>,
 }
 
@@ -39,9 +39,10 @@ pub const UNKNOWN: &str = "–:–";
 /// waking again milliseconds later.
 const PAD: Duration = Duration::from_millis(50);
 
-/// `now`'s own zone is home.
-pub fn reading(now: &Zoned, zone: &TimeZone, format: Format) -> Reading {
-    let there = now.with_time_zone(zone.clone());
+/// `day` is told against the date in `at`'s own zone, which is the clock the
+/// moment is named in.
+pub fn reading(at: &Zoned, zone: &TimeZone, format: Format) -> Reading {
+    let there = at.with_time_zone(zone.clone());
     let (hour, minute) = (there.hour(), there.minute());
     let time = match format {
         Format::TwentyFour => format!("{hour:02}:{minute:02}"),
@@ -52,7 +53,7 @@ pub fn reading(now: &Zoned, zone: &TimeZone, format: Format) -> Reading {
     };
     Reading {
         time,
-        day: day(now.date(), there.date()),
+        day: weekday(at.date(), there.date()),
     }
 }
 
@@ -194,18 +195,14 @@ pub fn city_detail(label: &str, zone: Option<&TimeZone>, at: &Zoned) -> String {
     }
 }
 
-fn day(here: Date, there: Date) -> Option<String> {
-    let days = there.since((Unit::Day, here)).ok()?.get_days();
-    match days {
-        0 => None,
-        1 => Some("+1 day".to_string()),
-        -1 => Some("−1 day".to_string()),
-        days => Some(format!("{days:+} days")),
-    }
+/// "Wed": enough to tell which day is meant, as no two places are ever more
+/// than two dates apart.
+fn weekday(said: Date, there: Date) -> Option<String> {
+    (there != said).then(|| there.strftime("%a").to_string())
 }
 
-/// "+1", "−1", "+2": `day` for where a word will not fit, with the offsets'
-/// minus sign.
+/// "+1", "−1", "+2": a day tag for where a word will not fit, with the
+/// offsets' minus sign.
 pub fn day_shift(here: Date, there: Date) -> Option<String> {
     match there.since((Unit::Day, here)).ok()?.get_days() {
         0 => None,
@@ -259,10 +256,10 @@ pub fn pinned_day(pinned: &Zoned, zone: &TimeZone, real: &Zoned) -> Option<Strin
 }
 
 /// When `zone`'s wall clock reads `text` on the day `reference` reads over
-/// there, held in `reference`'s zone, home, so day hints stay relative to
-/// home. The reference is the pin being edited, else now, so typing a time
-/// keeps the day being explored. Any form `wall` reads is accepted whatever
-/// the display format, so typing need not match the row.
+/// there, held in `reference`'s zone, home, as every shown instant is. The
+/// reference is the pin being edited, else now, so typing a time keeps the
+/// day being explored. Any form `wall` reads is accepted whatever the display
+/// format, so typing need not match the row.
 pub fn pin(text: &str, zone: &TimeZone, reference: &Zoned) -> Option<Zoned> {
     let (hour, minute) = wall(text)?;
     let date = reference.with_time_zone(zone.clone()).date();
@@ -420,34 +417,34 @@ mod tests {
     }
 
     #[test]
-    fn a_zone_far_enough_east_is_a_day_ahead() {
-        // 22:00 UTC is already the 16th at +14:00.
+    fn a_zone_far_enough_east_names_the_next_day() {
+        // 22:00 UTC on Saturday is already Sunday the 16th at +14:00.
         let now = at("2026-08-15T22:00:00Z", "UTC");
         let there = reading(&now, &zone("Pacific/Kiritimati"), Format::TwentyFour);
         assert_eq!(there.time, "12:00");
-        assert_eq!(there.day.as_deref(), Some("+1 day"));
+        assert_eq!(there.day.as_deref(), Some("Sun"));
     }
 
     #[test]
-    fn a_zone_far_enough_west_is_a_day_behind() {
-        // Just past midnight UTC is still the 14th in California.
+    fn a_zone_far_enough_west_names_the_day_before() {
+        // Just past midnight UTC is still Friday the 14th in California.
         let now = at("2026-08-15T00:30:00Z", "UTC");
         let there = reading(&now, &zone("America/Los_Angeles"), Format::TwentyFour);
         assert_eq!(there.time, "17:30");
-        assert_eq!(there.day.as_deref(), Some("−1 day"));
+        assert_eq!(there.day.as_deref(), Some("Fri"));
     }
 
     #[test]
-    fn the_hint_is_relative_to_home_not_to_utc() {
-        // Home in Tokyo: it is the 16th here, so London is the one behind and
-        // Kiritimati, a day ahead of UTC, is level with us.
+    fn the_day_is_told_against_the_clock_the_moment_is_named_in() {
+        // Named in Tokyo's clock it is Sunday the 16th, so London, still on
+        // Saturday, is the odd one out and Kiritimati is level.
         let now = at("2026-08-15T22:00:00Z", "Asia/Tokyo");
         assert_eq!(now.date().to_string(), "2026-08-16");
         assert_eq!(
             reading(&now, &zone("Europe/London"), Format::TwentyFour)
                 .day
                 .as_deref(),
-            Some("−1 day")
+            Some("Sat")
         );
         assert_eq!(
             reading(&now, &zone("Pacific/Kiritimati"), Format::TwentyFour).day,
@@ -464,7 +461,7 @@ mod tests {
             Format::TwentyFour,
         );
         assert_eq!(there.time, "04:15");
-        assert_eq!(there.day.as_deref(), Some("+1 day"));
+        assert_eq!(there.day.as_deref(), Some("Sun"));
     }
 
     #[test]
@@ -491,12 +488,12 @@ mod tests {
     #[test]
     fn a_pin_keeps_home_as_the_day_reference() {
         // Kiritimati is already on the 16th; pinning 09:00 there lands at
-        // 19:00Z on the 15th, so from home it reads as a day ahead.
+        // 19:00Z on the 15th, so from home it reads as Sunday.
         let now = at("2026-08-15T12:00:00Z", "UTC");
         let pinned = pin("09:00", &zone("Pacific/Kiritimati"), &now).expect("a valid pin");
         let there = reading(&pinned, &zone("Pacific/Kiritimati"), Format::TwentyFour);
         assert_eq!(there.time, "09:00");
-        assert_eq!(there.day.as_deref(), Some("+1 day"));
+        assert_eq!(there.day.as_deref(), Some("Sun"));
     }
 
     #[test]

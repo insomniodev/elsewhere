@@ -442,6 +442,16 @@ impl Elsewhere {
             .map_or_else(Zoned::now, |pin| pin.at.clone())
     }
 
+    /// `now`, the shown instant, in the clock it was said in: the anchor's,
+    /// else here's. A place's day tag is told against its date.
+    fn said(&self, now: &Zoned) -> Zoned {
+        self.pinned
+            .as_ref()
+            .and_then(|pin| self.index.city(pin.anchor?))
+            .and_then(|city| self.zones.get(&city.timezone))
+            .map_or_else(|| now.clone(), |zone| now.with_time_zone(zone.clone()))
+    }
+
     /// The one window is the whole app, so closing it quits, as the title
     /// bar's close does. The window's bounds may not have settled into the
     /// settings yet.
@@ -635,15 +645,9 @@ impl Elsewhere {
                                     .track_scroll(&self.saved_scroll)
                                     .when(here_row, |list| list.child(self.render_here_row(&now)))
                                     .when(empty, |list| list.child(self.render_empty()))
-                                    .children(order.iter().enumerate().filter_map(
-                                        |(i, geonameid)| {
-                                            let first = i == 0 && !here_row;
-                                            let last = i + 1 == order.len();
-                                            self.render_row(
-                                                *geonameid, &now, dragging, first, last, cx,
-                                            )
-                                        },
-                                    ))
+                                    .children(order.iter().filter_map(|geonameid| {
+                                        self.render_row(*geonameid, &now, dragging, cx)
+                                    }))
                                     .when(
                                         !self.by_clock && dragging && self.drag.is_some(),
                                         |list| list.child(self.render_drop_tail(cx)),

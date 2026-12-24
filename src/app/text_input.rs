@@ -55,6 +55,9 @@ pub(crate) fn register_key_bindings(cx: &mut App) {
     ]);
 }
 
+/// Either side of the text, and above and below it unless `sized` says less.
+pub(crate) const PAD: Pixels = px(6.);
+
 pub(crate) struct TextInput {
     focus_handle: FocusHandle,
     content: SharedString,
@@ -65,6 +68,8 @@ pub(crate) struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    line: Pixels,
+    pad_y: Pixels,
 }
 
 impl TextInput {
@@ -79,7 +84,17 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            line: px(24.),
+            pad_y: PAD,
         }
+    }
+
+    /// The height of the text's line and the padding above and below it, for
+    /// a field that opens in the place of a reading and has to fill its box.
+    pub(crate) fn sized(mut self, line: Pixels, pad_y: Pixels) -> Self {
+        self.line = line;
+        self.pad_y = pad_y;
+        self
     }
 
     /// Starts with `text` in the field, all of it selected, so typing
@@ -702,13 +717,14 @@ impl Render for TextInput {
             .w_full()
             .bg(rgb(theme::palette().surface))
             .rounded_md()
-            .line_height(px(24.))
+            .line_height(self.line)
             .text_size(px(16.))
             .child(
                 div()
-                    .h(px(24. + 6. * 2.))
+                    .h(self.line + self.pad_y * 2.)
                     .w_full()
-                    .p(px(6.))
+                    .px(PAD)
+                    .py(self.pad_y)
                     .child(TextElement { input: cx.entity() }),
             )
     }
