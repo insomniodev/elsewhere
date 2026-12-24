@@ -36,6 +36,7 @@ use crate::saved;
 use crate::search::SearchIndex;
 use crate::settings::{self, Settings};
 use crate::theme::{self, Mode};
+use crate::waking::STEP_MINUTES;
 use crate::zones;
 use focus::Focus;
 use notice::{Kind, Notice};
@@ -77,9 +78,6 @@ actions!(
     ]
 );
 
-/// One ctrl+wheel notch over the map, or one press of Later or Earlier.
-const STEP_MINUTES: i64 = 15;
-
 /// How long the window must hold still before its bounds are written, so a
 /// drag writes once rather than every frame.
 const BOUNDS_SETTLE: Duration = Duration::from_millis(500);
@@ -101,7 +99,8 @@ pub(crate) enum View {
 /// A what-if time in effect.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Pin {
-    /// The row the time was typed into. `None` for a scrub on the map.
+    /// The row the time was typed into. `None` for one scrubbed to, or picked
+    /// on the time bar.
     pub(crate) anchor: Option<u32>,
     /// The instant every row reads from, held in home's zone.
     pub(crate) at: Zoned,
@@ -192,8 +191,11 @@ pub struct Elsewhere {
     /// Whether the hours have scrolled to the shown instant since the grid
     /// opened. Shared because the grid's canvas sets it.
     grid_at_now: Rc<Cell<bool>>,
-    /// Wheel motion over the map that has not yet added up to a whole notch.
+    /// Wheel motion over the map or the time bar that has not yet added up to
+    /// a whole notch.
     scrub_carry: f32,
+    /// What the pointer is doing on the time bar's track.
+    pointing: time_bar::Pointing,
     /// The grid's keyboard cursor as (column, hour). `None` starts it on
     /// the first column at the shown hour.
     grid_cursor: Option<(usize, usize)>,
@@ -297,6 +299,7 @@ impl Elsewhere {
             grid_hours: ScrollHandle::new(),
             grid_at_now: Rc::new(Cell::new(false)),
             scrub_carry: 0.,
+            pointing: time_bar::Pointing::default(),
             grid_cursor: None,
             focus: Focus::new(cx),
             mono: row::mono(cx),
@@ -378,25 +381,11 @@ impl Elsewhere {
         self.reveal_row(geonameid, cx);
     }
 
-    /// Moves the shown instant `steps` quarter hours. A pin moves by whole
-    /// quarters from where it is; from the real clock the first step snaps to
-    /// the quarter boundary in the direction of travel, so from 12:04 Later
-    /// lands on 12:15 and Earlier on 12:00, and the rest follow 15 minutes
-    /// apart. The map's scrub steps through here too. A step has no row
-    /// behind it, so it keeps any anchor already pinned and otherwise reads
-    /// as here.
-    pub(super) fn nudge(&mut self, steps: i64, cx: &mut Context<Self>) {
+    /// Holds `at`, a time with no row behind it: a step, or one picked on the
+    /// time bar. So it keeps any anchor already pinned and otherwise reads as
+    /// here.
+    fn hold(&mut self, at: Zoned, cx: &mut Context<Self>) {
         let anchor = self.pinned.as_ref().and_then(|pin| pin.anchor);
-        let at = match &self.pinned {
-            Some(pin) => pin
-                .at
-                .checked_add(Span::new().minutes(steps * STEP_MINUTES))
-                .ok(),
-            None => from_live(&Zoned::now(), steps),
-        };
-        let Some(at) = at else {
-            return;
-        };
         self.pinned = Some(Pin { anchor, at });
         cx.notify();
     }
@@ -445,6 +434,23 @@ impl Elsewhere {
             .map_or_else(Zoned::now, |pin| pin.at.clone())
     }
 
+    /// The instant the places' clocks are read at: `now`, the shown one, but
+    /// for as long as the pointer peeks at another on the time bar.
+    fn read_at<'a>(&'a self, now: &'a Zoned) -> &'a Zoned {
+        self.pointing.peeked().unwrap_or(now)
+    }
+
+    /// What `zone`'s clock reads in the list and on the map. The day is told
+    /// against the date the time bar's header names, which a peek leaves be.
+    fn reading(&self, now: &Zoned, zone: &TimeZone) -> clock::Reading {
+        clock::reading_beside(self.said(now).date(), self.read_at(now), zone, self.format)
+    }
+
+    /// Whether the places' times are other than the real one, and colored so.
+    fn reads_held(&self) -> bool {
+        self.pinned.is_some() || self.pointing.peeked().is_some()
+    }
+
     /// The city whose clock a held moment was said in, and that clock. `None`
     /// is here's.
     fn anchor(&self) -> Option<(&City, &TimeZone)> {
@@ -468,14 +474,17 @@ impl Elsewhere {
         cx.quit();
     }
 
-    /// An open editor would keep showing the typed time, so it closes first.
-    /// Not from a page, which shows no time to move.
+    /// Moves the shown instant `steps` quarter hours, as `stepped` does. An
+    /// open editor would keep showing the typed time, so it closes first. Not
+    /// from a page, which shows no time to move.
     fn step(&mut self, steps: i64, window: &mut Window, cx: &mut Context<Self>) {
         if self.page.is_some() {
             return;
         }
         self.close_editor(window, cx);
-        self.nudge(steps, cx);
+        if let Some(at) = stepped(&self.shown(), self.pinned.is_none(), steps) {
+            self.hold(at, cx);
+        }
     }
 }
 
@@ -483,6 +492,18 @@ impl Elsewhere {
 /// at stake.
 fn unreadable(error: &str, what: &str) -> SharedString {
     format!("{error}; {what} won't be saved").into()
+}
+
+/// `steps` quarter hours from `from`: by whole quarters from where a held time
+/// is, or as `from_live` goes from a `live` one. Quarters as they pass, so none
+/// is lost or doubled where the clocks change.
+fn stepped(from: &Zoned, live: bool, steps: i64) -> Option<Zoned> {
+    if live {
+        from_live(from, steps)
+    } else {
+        from.checked_add(Span::new().minutes(steps * STEP_MINUTES))
+            .ok()
+    }
 }
 
 /// `steps` quarter hours from the real clock, the first of them to the next
@@ -539,6 +560,7 @@ impl Render for Elsewhere {
         // One reading for the whole pass, so the rows agree.
         let now = self.shown();
         self.refresh_here(&now);
+        self.refresh_peek(&now, window);
         let order = self.order();
         // A search in progress floats its results over the list, so the hint
         // waits until the input is clear again.
@@ -644,7 +666,10 @@ impl Elsewhere {
             .child(div().relative().flex_1().min_h_0().map(|region| {
                 match self.view {
                     View::Map => region.child(self.render_map(&self.saved, &now, empty, cx)),
-                    View::Grid => region.child(self.render_grid(order, &now, empty, dragging, cx)),
+                    View::Grid => {
+                        let read = self.read_at(&now);
+                        region.child(self.render_grid(order, read, empty, dragging, cx))
+                    }
                     View::List => {
                         region
                             .child(
@@ -685,6 +710,7 @@ impl Elsewhere {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::waking;
 
     fn at(datetime: &str) -> Zoned {
         format!("{datetime}[America/Guayaquil]")
@@ -721,6 +747,37 @@ mod tests {
             next.to_string(),
             "2026-11-02T00:00:00-05:00[America/Guayaquil]"
         );
+    }
+
+    #[test]
+    fn a_held_time_moves_by_whole_quarters_from_where_it_is() {
+        let held = at("2026-11-01T17:10:00");
+        assert_eq!(time(stepped(&held, false, 1)), "17:25:00");
+        assert_eq!(time(stepped(&held, false, -2)), "16:40:00");
+        assert_eq!(time(stepped(&held, true, 1)), "17:15:00");
+    }
+
+    #[test]
+    fn dragging_an_hour_to_the_playhead_shows_it_across_a_change_of_clocks() {
+        // The nights New York's clocks go forward, then back, from 9 pm.
+        for (eve, change) in [
+            ("2026-03-07T21:00:00", "2026-03-08"),
+            ("2026-10-31T21:00:00", "2026-11-01"),
+        ] {
+            let held: Zoned = format!("{eve}[America/New_York]")
+                .parse()
+                .expect("a valid zoned datetime");
+            let marks = waking::Window::around(held.timestamp()).axis(held.time_zone());
+            let six = marks
+                .iter()
+                .find(|(_, mark)| *mark == waking::Mark::Hour(6))
+                .expect("6 am, the morning after");
+            let shown = stepped(&held, false, waking::steps(six.0 - waking::MOMENT));
+            assert_eq!(
+                shown.expect("a step").datetime().to_string(),
+                format!("{change}T06:00:00")
+            );
+        }
     }
 
     #[test]

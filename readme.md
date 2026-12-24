@@ -49,8 +49,10 @@ macOS builds are not published yet, as they are untested.
 
 On macOS, `Cmd` stands in for `Ctrl` in the last two rows.
 
-Click a time to type a what-if time; scroll over the map to scrub, or click an
-hour in the grid.
+The time bar, over the footer, moves the shown time. Drag or scroll it to go
+earlier or later, point at it to peek at a time, and click to hold that time.
+Or click a place's time and type another, `Ctrl`+scroll over the map, or click
+an hour in the grid.
 
 ## Architecture
 

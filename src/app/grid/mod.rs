@@ -338,7 +338,7 @@ impl Elsewhere {
     /// corner. "today" is by the real clock, so a pinned day reads as a date.
     fn render_date(&self, now: &Zoned) -> impl IntoElement + use<> {
         let today = Zoned::now().with_time_zone(now.time_zone().clone()).date();
-        let color = if self.pinned.is_some() {
+        let color = if self.reads_held() {
             theme::palette().yellow
         } else {
             theme::palette().text_muted
@@ -365,9 +365,9 @@ impl Elsewhere {
     ) -> impl IntoElement + use<> {
         let shown = day.index(now);
         // While pinned the bar follows the pin, so a line keeps the real time.
-        let live = self.pinned.as_ref().and_then(|_| {
-            let real = Zoned::now();
-            Some((day.position(&real)?, real))
+        let live = self.reads_held().then(Zoned::now).and_then(|real| {
+            let hours = day.position(&real)?;
+            Some((hours, real))
         });
         div()
             .relative()
@@ -466,7 +466,7 @@ impl Elsewhere {
         let instant = shown.unwrap_or(at).clone();
         let local = instant.with_time_zone(zone.clone());
         let label = clock::hour_label(local.hour(), local.minute(), self.format);
-        let bright = if self.pinned.is_some() {
+        let bright = if self.reads_held() {
             theme::palette().yellow
         } else {
             theme::palette().text
@@ -546,7 +546,7 @@ impl Elsewhere {
             .top(ROW * i as f32 + (ROW - BAR) / 2.)
             .h(BAR)
             .rounded_md()
-            .bg(if self.pinned.is_some() {
+            .bg(if self.reads_held() {
                 rgba(theme::palette().yellow_tint)
             } else {
                 rgb(theme::palette().surface)

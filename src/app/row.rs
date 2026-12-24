@@ -237,16 +237,20 @@ impl Elsewhere {
         cx.notify();
     }
 
-    /// Opens on the current reading, as shown, selected: typing replaces it
-    /// and an arrow key drops the cursor in to nudge it. It is the
-    /// placeholder too, for when the field is cleared.
-    pub(super) fn edit(
-        &mut self,
-        geonameid: u32,
-        current: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Opens on the current reading, selected: typing replaces it and an
+    /// arrow key drops the cursor in to nudge it. It is the placeholder too,
+    /// for when the field is cleared. The moment's, whatever the row shows: a
+    /// key can open it while the pointer peeks at another time.
+    pub(super) fn edit(&mut self, geonameid: u32, window: &mut Window, cx: &mut Context<Self>) {
+        let zone = self
+            .index
+            .city(geonameid)
+            .and_then(|city| self.zones.get(&city.timezone));
+        // Only a row whose zone resolved can anchor a pin.
+        let Some(zone) = zone else {
+            return;
+        };
+        let current = clock::reading(&self.shown(), zone, self.format).time;
         // Filled before `retime` observes, so opening pins nothing.
         let input = cx.new(|cx| {
             TextInput::new(current.clone(), cx)
@@ -390,8 +394,8 @@ impl Elsewhere {
     /// saved cities.
     pub(super) fn render_here_row(&self, now: &Zoned) -> impl IntoElement + use<> {
         let zone = &self.here.zone;
-        let reading = clock::reading(&self.said(now), zone, self.format);
-        let awake = waking::is_awake(zone, now.timestamp());
+        let reading = self.reading(now, zone);
+        let awake = waking::is_awake(zone, self.read_at(now).timestamp());
         item(false)
             .pt(LEAD)
             .flex()
@@ -424,7 +428,7 @@ impl Elsewhere {
     /// asleep.
     fn time_box(&self, awake: bool) -> Div {
         let palette = theme::palette();
-        let color = match (self.pinned.is_some(), awake) {
+        let color = match (self.reads_held(), awake) {
             (false, true) => palette.text,
             (false, false) => palette.text_faint,
             (true, true) => palette.yellow,
@@ -520,9 +524,9 @@ impl Elsewhere {
         let label = self.index.label(city);
         let zone = self.zones.get(&city.timezone);
         let detail = clock::city_detail(&label, zone, now);
-        let reading = zone.map(|zone| clock::reading(&self.said(now), zone, self.format));
+        let reading = zone.map(|zone| self.reading(now, zone));
         // Nobody can say that a place whose zone is unknown is asleep.
-        let awake = zone.is_none_or(|zone| waking::is_awake(zone, now.timestamp()));
+        let awake = zone.is_none_or(|zone| waking::is_awake(zone, self.read_at(now).timestamp()));
         let hovered = self.hovered == Some(geonameid);
         let anchor = self
             .pinned
@@ -559,14 +563,11 @@ impl Elsewhere {
                         .when(known, |cell| {
                             cell.cursor_pointer()
                                 .hover(|style| style.bg(rgb(theme::palette().surface)))
-                                .on_click(cx.listener({
-                                    let time = time.clone();
-                                    move |this, _event, window, cx| {
-                                        this.edit(geonameid, time.clone(), window, cx)
-                                    }
+                                .on_click(cx.listener(move |this, _event, window, cx| {
+                                    this.edit(geonameid, window, cx)
                                 }))
                         })
-                        .child(time.clone())
+                        .child(time)
                         // Whose clock the held moment was said in.
                         .when(anchor, |cell| {
                             cell.child(ring().border_color(rgb(theme::palette().yellow_dim)))
@@ -584,11 +585,8 @@ impl Elsewhere {
                 keyboard_only(div().id(("row", geonameid as usize)).track_focus(&focus))
                     .key_context("Row")
                     .when(known, |row| {
-                        row.on_action(cx.listener({
-                            let time = time.clone();
-                            move |this, _: &Edit, window, cx| {
-                                this.edit(geonameid, time.clone(), window, cx)
-                            }
+                        row.on_action(cx.listener(move |this, _: &Edit, window, cx| {
+                            this.edit(geonameid, window, cx)
                         }))
                     })
                     .on_action(cx.listener(move |this, _: &Remove, window, cx| {

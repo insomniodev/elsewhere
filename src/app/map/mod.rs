@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use gpui::{
     Axis, Bounds, Context, CursorStyle, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Path, PathBuilder, Pixels, Point, ScrollDelta, ScrollEvent, ScrollHandle, Size,
-    TextAlign, TextRun, canvas, div, fill, point, prelude::*, px, rgb, rgba, size,
+    MouseUpEvent, Path, PathBuilder, Pixels, Point, ScrollEvent, ScrollHandle, Size, TextAlign,
+    TextRun, Window, canvas, div, fill, point, prelude::*, px, rgb, rgba, size,
 };
 use jiff::Zoned;
 
@@ -39,12 +39,6 @@ const SUN_RAYS: usize = 8;
 const RAY_FROM: f32 = 4.0;
 const RAY_TO: f32 = 6.5;
 const RAY_WIDTH: Pixels = px(1.);
-
-/// A notch for wheels that report pixels, as a trackpad does. Roughly what a
-/// mouse wheel's click carries.
-const NOTCH_PIXELS: f32 = 40.0;
-/// gpui reports a wheel's click as three lines, as desktops scroll text.
-const NOTCH_LINES: f32 = 3.0;
 
 /// Where the map looks, kept between fits so that neither a resize nor a
 /// notice reframes it. The height sets the scale, so a fit only turns the
@@ -119,16 +113,16 @@ impl Elsewhere {
                             cx.notify();
                         }),
                     )
-                    .on_scroll(
-                        cx.listener(|this, event: &ScrollEvent, _window, cx| this.wheel(event, cx)),
-                    )
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                        this.wheel(event, window, cx)
+                    }))
                     .child(
                         div()
                             .relative()
                             .h_full()
                             .min_w_full()
                             .when_some(layout, |content, layout| content.w(layout.rect.size.width))
-                            .child(self.render_world(now))
+                            .child(self.render_world(self.read_at(now)))
                             .children(self.render_pins(saved, now, cx)),
                     ),
             )
@@ -177,30 +171,11 @@ impl Elsewhere {
 
     /// Ctrl scrubs. A plain wheel is too easy to turn by accident, reaching
     /// for a pan, so it does nothing; the scroller takes shift and sideways
-    /// wheels as pans.
-    fn wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+    /// wheels as pans. A notch down is later, the way the night moves.
+    fn wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.modifiers.control {
-            self.scrub(event, cx);
+            self.scrub(time_bar::notches(event.delta).y, window, cx);
         }
-    }
-
-    /// A notch down is a quarter hour later, the way the night moves. It is an
-    /// ordinary pin, so everything follows it and escape undoes it.
-    fn scrub(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        let notches = match event.delta {
-            ScrollDelta::Lines(lines) => lines.y / NOTCH_LINES,
-            ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / NOTCH_PIXELS,
-        };
-        // A trackpad sends small deltas; carry the fraction to the next one.
-        let carried = self.scrub_carry + notches;
-        self.scrub_carry = carried.fract();
-        let notches = carried.trunc();
-        if notches == 0.0 {
-            return;
-        }
-
-        // Scrolling down reports a negative delta; it should move time forward.
-        self.nudge(-(notches as i64), cx);
     }
 
     fn render_world(&self, now: &Zoned) -> impl IntoElement + use<> {

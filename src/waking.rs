@@ -1,6 +1,7 @@
 //! When the people of a place are awake, and how many places are at once, over
 //! the day around the shown moment. Kept gpui-free so it can be tested.
 
+use std::borrow::Borrow;
 use std::ops::Range;
 
 use jiff::civil::Date;
@@ -20,6 +21,12 @@ const BEFORE: i64 = 6;
 /// there: the day slides under it.
 pub const MOMENT: f32 = BEFORE as f32 / HOURS as f32;
 
+/// The shown time moves by quarter hours, however it is moved.
+pub const STEP_MINUTES: i64 = 15;
+
+/// How many places are named before the rest are only counted.
+const NAMED: usize = 3;
+
 pub fn is_awake(zone: &TimeZone, at: Timestamp) -> bool {
     (WAKES..SLEEPS).contains(&zone.to_datetime(at).hour())
 }
@@ -33,6 +40,22 @@ pub fn count(places: &[Option<&TimeZone>], at: Timestamp) -> usize {
         .flatten()
         .filter(|zone| is_awake(zone, at))
         .count()
+}
+
+/// "Tokyo, Sydney", or "Tokyo, Sydney, Perth and 4 more". Never "and 1 more",
+/// whose room the one name could have had.
+pub fn named(places: &[impl Borrow<str>]) -> String {
+    match places.split_at_checked(NAMED) {
+        Some((first, rest)) if rest.len() > 1 => {
+            format!("{} and {} more", first.join(", "), rest.len())
+        }
+        _ => places.join(", "),
+    }
+}
+
+/// How many steps carry the day `across`, a share of the window's width.
+pub fn steps(across: f32) -> i64 {
+    (across * (HOURS * 60 / STEP_MINUTES) as f32).round() as i64
 }
 
 /// A stretch of the window through which as many places are awake.
@@ -167,8 +190,39 @@ impl Window {
             .collect()
     }
 
-    /// Outside 0 to 1 for an instant outside the window.
-    fn fraction(&self, at: Timestamp) -> f32 {
+    /// The quarter hour by `zone`'s clock nearest `x`, a fraction of the
+    /// window's width. Never one outside the window, where nothing could mark
+    /// it.
+    ///
+    /// Told from the clock but moved in seconds that pass, as rounding the
+    /// clock's own reading would jump the hour that repeats when it goes back.
+    pub fn quarter(&self, x: f32, zone: &TimeZone) -> Option<Timestamp> {
+        let quarter = STEP_MINUTES * 60;
+        let day = SignedDuration::from_hours(HOURS).as_millis() as f64;
+        let into = SignedDuration::from_millis((f64::from(x) * day) as i64);
+        let at = self.start.checked_add(into).ok()?.as_second();
+        let offset = zone.to_offset(Timestamp::from_second(at).ok()?).seconds();
+        let past = (at + i64::from(offset)).rem_euclid(quarter);
+        let before = at - past;
+        let nearest = if past * 2 < quarter {
+            before
+        } else {
+            before + quarter
+        };
+        let nearest = Timestamp::from_second(nearest).ok()?;
+        let inward = match self.fraction(nearest) {
+            x if x < 0. => 1,
+            x if x >= 1. => -1,
+            _ => 0,
+        };
+        nearest
+            .checked_add(SignedDuration::from_secs(inward * quarter))
+            .ok()
+    }
+
+    /// Where `at` falls, as a fraction of the window's width: outside 0 to 1
+    /// for an instant outside the window.
+    pub fn fraction(&self, at: Timestamp) -> f32 {
         let elapsed = at.duration_since(self.start).as_secs_f64();
         (elapsed / SignedDuration::from_hours(HOURS).as_secs_f64()) as f32
     }
@@ -418,6 +472,95 @@ mod tests {
                 assert_eq!(here.awake, count(&places, moment), "{moment}");
             }
         }
+    }
+
+    /// What `name`'s clock reads at the quarter hour nearest `minutes` into
+    /// the window.
+    fn quarter(moment: &str, name: &str, minutes: f32) -> String {
+        let zone = zone(name);
+        let at = Window::around(at(moment))
+            .quarter(minutes / 1440., &zone)
+            .expect("a quarter hour in the window");
+        at.to_zoned(zone).strftime("%a %H:%M:%S").to_string()
+    }
+
+    #[test]
+    fn a_point_on_the_track_is_the_quarter_hour_nearest_it() {
+        // From 09:41 in Berlin, 15:41 there being the moment.
+        let moment = "2026-12-08T14:41:00Z";
+        for (minutes, expected) in [
+            (360., "Tue 15:45:00"),
+            (311., "Tue 14:45:00"),
+            (312., "Tue 15:00:00"),
+            (326., "Tue 15:00:00"),
+            (327., "Tue 15:15:00"),
+            (859., "Wed 00:00:00"),
+        ] {
+            assert_eq!(quarter(moment, "Europe/Berlin", minutes), expected);
+        }
+        // On its own clock, a quarter of an hour off the others' halves.
+        assert_eq!(quarter(moment, "Asia/Kathmandu", 360.), "Tue 20:30:00");
+    }
+
+    #[test]
+    fn the_quarter_hour_at_either_end_is_one_the_window_holds() {
+        // From 09:36 to 09:36, whose nearest quarter hour is just before it;
+        // and from 09:41, whose nearest is just after.
+        let berlin = "Europe/Berlin";
+        assert_eq!(quarter("2026-12-08T14:36:00Z", berlin, 0.), "Tue 09:45:00");
+        assert_eq!(
+            quarter("2026-12-08T14:41:00Z", berlin, 1440.),
+            "Wed 09:30:00"
+        );
+        // On the quarter, the window opens on one and closes before one.
+        assert_eq!(quarter("2026-12-08T14:45:00Z", berlin, 0.), "Tue 09:45:00");
+        assert_eq!(
+            quarter("2026-12-08T14:45:00Z", berlin, 1440.),
+            "Wed 09:30:00"
+        );
+    }
+
+    #[test]
+    fn a_change_of_clocks_leaves_every_point_its_nearest_quarter_hour() {
+        for (moment, name) in [
+            // Both windows open six hours before the clocks change.
+            ("2026-03-08T07:00:00Z", "America/New_York"),
+            ("2026-11-01T06:00:00Z", "America/New_York"),
+            // Half an hour, back.
+            ("2026-04-04T15:00:00Z", "Australia/Lord_Howe"),
+        ] {
+            let zone = zone(name);
+            let window = Window::around(at(moment));
+            for minute in 8..1432_i16 {
+                let found = window
+                    .quarter(f32::from(minute) / 1440., &zone)
+                    .expect("a quarter hour in the window");
+                let away = (f32::from(minute) - window.fraction(found) * 1440.).abs();
+                assert!(away <= 7.6, "{name}: {found} is {away} from {minute}");
+                assert_eq!(zone.to_datetime(found).minute() % 15, 0, "{name}: {found}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_whole_track_is_a_day_of_steps() {
+        assert_eq!(steps(1.), 96);
+        assert_eq!(steps(-0.25), -24);
+        // Nearest, so the day keeps up with the hand.
+        assert_eq!(steps(0.4 / 96.), 0);
+        assert_eq!(steps(0.6 / 96.), 1);
+        assert_eq!(steps(-2.6 / 96.), -3);
+        // No end to it.
+        assert_eq!(steps(10.5), 1008);
+    }
+
+    #[test]
+    fn a_long_list_of_places_is_cut_to_a_count() {
+        let places = ["Tokyo", "Sydney", "Perth", "Auckland", "Suva"];
+        assert_eq!(named(&places[..0]), "");
+        assert_eq!(named(&places[..2]), "Tokyo, Sydney");
+        assert_eq!(named(&places[..4]), "Tokyo, Sydney, Perth, Auckland");
+        assert_eq!(named(&places), "Tokyo, Sydney, Perth and 2 more");
     }
 
     #[test]

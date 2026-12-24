@@ -42,6 +42,12 @@ const PAD: Duration = Duration::from_millis(50);
 /// `day` is told against the date in `at`'s own zone, which is the clock the
 /// moment is named in.
 pub fn reading(at: &Zoned, zone: &TimeZone, format: Format) -> Reading {
+    reading_beside(at.date(), at, zone, format)
+}
+
+/// `reading` with `day` told against `said`, for a time read beside another's
+/// date.
+pub fn reading_beside(said: Date, at: &Zoned, zone: &TimeZone, format: Format) -> Reading {
     let there = at.with_time_zone(zone.clone());
     let (hour, minute) = (there.hour(), there.minute());
     let time = match format {
@@ -53,7 +59,7 @@ pub fn reading(at: &Zoned, zone: &TimeZone, format: Format) -> Reading {
     };
     Reading {
         time,
-        day: weekday(at.date(), there.date()),
+        day: weekday(said, there.date()),
     }
 }
 
@@ -205,7 +211,7 @@ pub fn city_detail(label: &str, zone: Option<&TimeZone>, at: &Zoned) -> String {
 }
 
 /// "Wed": enough to tell which day is meant, as no two places are ever more
-/// than two dates apart.
+/// than two dates apart, nor a peek more than a day from the moment.
 fn weekday(said: Date, there: Date) -> Option<String> {
     (there != said).then(|| there.strftime("%a").to_string())
 }
@@ -253,8 +259,12 @@ pub fn grid_date(date: Date, today: Date) -> String {
 pub fn moment(said: &Zoned, place: Option<&str>, format: Format) -> (String, String) {
     let time = reading(said, said.time_zone(), format).time;
     let when = format!("{} · {time}", dated(said.date()));
-    let whose = place.map_or_else(|| "here".to_string(), |place| format!("in {place}"));
-    (when, whose)
+    (when, whose(place))
+}
+
+/// "in Berlin", or "here" for `None`: whose clock a time is said in.
+pub fn whose(place: Option<&str>) -> String {
+    place.map_or_else(|| "here".to_string(), |place| format!("in {place}"))
 }
 
 /// When `zone`'s wall clock reads `text` on the day `reference` reads over
@@ -451,6 +461,22 @@ mod tests {
             reading(&now, &zone("Pacific/Kiritimati"), Format::TwentyFour).day,
             None
         );
+    }
+
+    #[test]
+    fn a_time_read_beside_another_date_is_told_against_that_one() {
+        // Said on Saturday the 15th, read where it is already Sunday: even
+        // the clock it was said in is a day on.
+        let at = at("2026-08-16T01:00:00Z", "UTC");
+        let said = jiff::civil::date(2026, 8, 15);
+        for (name, time, day) in [
+            ("UTC", "01:00", Some("Sun")),
+            ("Asia/Tokyo", "10:00", Some("Sun")),
+            ("America/New_York", "21:00", None),
+        ] {
+            let there = reading_beside(said, &at, &zone(name), Format::TwentyFour);
+            assert_eq!((there.time.as_str(), there.day.as_deref()), (time, day));
+        }
     }
 
     #[test]

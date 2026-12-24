@@ -149,7 +149,6 @@ impl Elsewhere {
     /// the one the user arranged. Here's own marker, when no saved city is in
     /// the zone, goes first: it is the reader's place.
     fn markers(&self, saved: &[u32], now: &Zoned, size: Size<Pixels>) -> Vec<Marker> {
-        let said = self.said(now);
         // At the zone's seat, so a zone no saved city is in still gets one;
         // a zone no city keeps has nowhere to go, and the list and grid carry
         // here alone.
@@ -161,7 +160,7 @@ impl Elsewhere {
             .flatten()
             .and_then(|geonameid| self.index.city(geonameid))
             .map(|city| {
-                let reading = clock::reading(&said, &self.here.zone, self.format);
+                let reading = self.reading(now, &self.here.zone);
                 Marker {
                     geonameid: None,
                     centre: centre(city.longitude, city.latitude, size),
@@ -177,7 +176,7 @@ impl Elsewhere {
         let cities = saved.iter().filter_map(|geonameid| {
             let city = self.index.city(*geonameid)?;
             let zone = self.zones.get(&city.timezone);
-            let reading = zone.map(|zone| clock::reading(&said, zone, self.format));
+            let reading = zone.map(|zone| self.reading(now, zone));
             let known = reading.is_some();
             let (time, day) = match reading {
                 Some(reading) => (reading.time, reading.day),
@@ -254,7 +253,6 @@ impl Elsewhere {
         let Some(geonameid) = marker.geonameid else {
             return dot.into_any_element();
         };
-        let time = marker.time.clone();
         let Some(focus) = self.focus.row(geonameid).cloned() else {
             return dot.into_any_element();
         };
@@ -279,10 +277,9 @@ impl Elsewhere {
             )
             // Focused, Enter clicks it, so it needs no Edit of its own.
             .when(marker.known && !unlabelled, |dot| {
-                dot.cursor_pointer()
-                    .on_click(cx.listener(move |this, _event, window, cx| {
-                        this.edit(geonameid, time.clone(), window, cx)
-                    }))
+                dot.cursor_pointer().on_click(
+                    cx.listener(move |this, _event, window, cx| this.edit(geonameid, window, cx)),
+                )
             })
             .into_any_element()
     }
@@ -309,7 +306,6 @@ impl Elsewhere {
             .map(|(_, input)| input);
         let editing = input.is_some();
         let editable = marker.geonameid.filter(|_| marker.known);
-        let time = marker.time.clone();
         let reading = match input {
             // Bigger than the time, so the chip grows to hold it for as
             // long as it is open.
@@ -329,7 +325,7 @@ impl Elsewhere {
                 })
                 .text_size(time_size())
                 .when_some(self.mono.clone(), Styled::font_family)
-                .when(self.pinned.is_some(), |cell| {
+                .when(self.reads_held(), |cell| {
                     cell.text_color(rgb(theme::palette().yellow))
                 })
                 .child(marker.time.clone())
@@ -342,7 +338,7 @@ impl Elsewhere {
                         .rounded_sm()
                         .hover(|style| style.bg(rgb(theme::palette().surface)))
                         .on_click(cx.listener(move |this, _event, window, cx| {
-                            this.edit(geonameid, time.clone(), window, cx)
+                            this.edit(geonameid, window, cx)
                         }))
                 })
                 .into_any_element(),
