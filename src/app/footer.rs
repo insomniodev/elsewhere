@@ -12,7 +12,7 @@ use crate::theme;
 pub(super) const FOOTER_HEIGHT: Pixels = px(24.);
 
 /// What the window's shortcuts are held with, as the tooltips name it.
-const MODIFIER: &str = if cfg!(target_os = "macos") {
+pub(super) const MODIFIER: &str = if cfg!(target_os = "macos") {
     "cmd"
 } else {
     "ctrl"

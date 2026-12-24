@@ -40,14 +40,18 @@ macOS builds are not published yet, as they are untested.
 | `Enter` | Edit the focused city's time |
 | `Delete` | Remove the focused city |
 | `Ctrl+↑` / `Ctrl+↓` | Move the focused city up / down the list |
+| `Ctrl+Enter` | Hold the time typed in the search and save its place |
 | `Ctrl+1` / `2` | Show the list / map |
 | `Ctrl+W` / `Ctrl+Q` | Close the window / quit |
 
-On macOS, `Cmd` stands in for `Ctrl` in the last two rows.
+On macOS, `Cmd` stands in for `Ctrl` in the last three rows.
 
 The time bar, over the footer, moves the shown time. Drag or scroll it to go
 earlier or later, point at it to peek at a time, and click to hold that time.
 Or click a place's time and type another, or `Ctrl`+scroll over the map.
+
+The search reads a time too: `5pm`, `17:30 tokyo` or `lisbon 5pm fri`. Every
+place shows that moment as you type, and `Enter` holds it.
 
 ## Architecture
 

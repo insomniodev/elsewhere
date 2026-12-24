@@ -65,6 +65,9 @@ pub(super) const REMOVE_SMALL: Pixels = px(16.);
 /// in about 120ms.
 const SLIDE: SpringConfig = SpringConfig::new(1600., 80., 1.);
 
+/// The keep button's word.
+const KEEP_LINE: Pixels = px(15.);
+
 /// Between rows. Under the last one too, where the playhead would otherwise
 /// be cut by the list's edge.
 const GAP: Pixels = px(6.);
@@ -124,6 +127,11 @@ fn line() -> Div {
 /// ring, on the one time whose date is never tagged, or under the pointer.
 fn day_tag(day: String) -> Div {
     tag(day).mr(-PAD)
+}
+
+/// Around the time whose clock a held moment was said in.
+fn anchor_ring() -> Div {
+    ring().border_color(rgb(theme::palette().yellow_dim))
 }
 
 impl Elsewhere {
@@ -225,7 +233,8 @@ impl Elsewhere {
     /// Opens on the current reading, selected: typing replaces it and an
     /// arrow key drops the cursor in to nudge it. It is the placeholder too,
     /// for when the field is cleared. The moment's, whatever the row shows: a
-    /// key can open it while the pointer peeks at another time.
+    /// key can open it while the pointer peeks at another time. One still in
+    /// the search bar is held first, so it is what cancelling goes back to.
     pub(super) fn edit(&mut self, geonameid: u32, window: &mut Window, cx: &mut Context<Self>) {
         let zone = self
             .index
@@ -236,6 +245,7 @@ impl Elsewhere {
             return;
         };
         let current = clock::reading(&self.shown(), zone, self.format).time;
+        self.settle_typed(window, cx);
         // Filled before `retime` observes, so opening pins nothing.
         let input = cx.new(|cx| {
             TextInput::new(current.clone(), cx)
@@ -379,30 +389,93 @@ impl Elsewhere {
     /// saved cities.
     pub(super) fn render_here_row(&self, now: &Zoned) -> impl IntoElement + use<> {
         let zone = &self.here.zone;
+        let awake = waking::is_awake(zone, self.read_at(now).timestamp());
+        let name = self.render_name(
+            "name-here".into(),
+            self.here.name.clone(),
+            self.here_detail(now),
+            true,
+            awake,
+            now,
+        );
+        self.fixed_row(item(false), name, zone, None, now)
+    }
+
+    /// The place a moment was said of while it is not on the list: last,
+    /// whatever the order, with a button that saves it. As fixed as here's
+    /// row, being no saved city either; a row dropped on it goes to the end of
+    /// those, which is where it stands.
+    pub(super) fn render_guest_row(
+        &self,
+        now: &Zoned,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let city = self.guest()?;
+        // A moment is only ever said in a clock this machine knows.
+        let zone = self.zones.get(&city.timezone)?;
+        let label = self.index.label(city);
+        let detail = clock::city_detail(&label, Some(zone), now);
+        let awake = waking::is_awake(zone, self.read_at(now).timestamp());
+        let name = self
+            .render_name("name-guest".into(), label, detail, false, awake, now)
+            .child(self.render_keep(city.geonameid, cx));
+        let target = item(!self.by_clock).when(!self.by_clock, |row| {
+            row.on_drop(
+                cx.listener(|this, row: &DragRow, _window, cx| this.drop(row.geonameid, None, cx)),
+            )
+        });
+        Some(self.fixed_row(target, name, zone, Some(city.geonameid), now))
+    }
+
+    /// Saves a guest, from its row or its label on the map.
+    pub(super) fn render_keep(&self, geonameid: u32, cx: &mut Context<Self>) -> Stateful<Div> {
+        Button::label("keep", "keep")
+            .focus(self.focus.keep.clone())
+            .rest(theme::palette().yellow)
+            .tooltip(Tooltip::text("add to your places"))
+            .on_click(cx.listener(move |this, _event, _window, cx| this.save(geonameid, cx)))
+            .build()
+            .flex_none()
+            .min_w_0()
+            .h_auto()
+            .py(px(1.))
+            .rounded_sm()
+            .border_color(rgb(theme::palette().yellow_dim))
+            .text_xs()
+            .line_height(KEEP_LINE)
+    }
+
+    /// A row that is not one of the saved cities, set in `item`: it is no
+    /// handle, cannot be removed, and its time does not open the editor.
+    /// A guest, always the anchor, has its time ringed, and is washed when
+    /// revealed.
+    fn fixed_row(
+        &self,
+        item: Div,
+        name: Div,
+        zone: &TimeZone,
+        guest: Option<u32>,
+        now: &Zoned,
+    ) -> Div {
         let reading = self.reading(now, zone);
         let awake = waking::is_awake(zone, self.read_at(now).timestamp());
-        item(false)
-            .pt(LEAD)
+        item.pt(LEAD)
             .flex()
             .flex_col()
             .gap(STRIP_GAP)
             .child(
                 line()
-                    .child(self.render_name(
-                        "name-here".into(),
-                        self.here.name.clone(),
-                        self.here_detail(now),
-                        true,
-                        awake,
-                        now,
-                    ))
+                    .when(guest.is_some() && self.revealed == guest, |line| {
+                        line.bg(rgba(theme::palette().wash))
+                    })
+                    .child(name)
                     .children(reading.day.map(day_tag))
                     .child(
-                        div()
-                            .w(time_width(self.format))
-                            .flex()
-                            .justify_end()
-                            .child(self.time_box(awake).child(reading.time)),
+                        div().w(time_width(self.format)).flex().justify_end().child(
+                            self.time_box(awake)
+                                .child(reading.time)
+                                .when(guest.is_some(), |cell| cell.child(anchor_ring())),
+                        ),
                     ),
             )
             .child(self.render_strip(Some(zone), now))
@@ -469,7 +542,7 @@ impl Elsewhere {
         here: bool,
         awake: bool,
         now: &Zoned,
-    ) -> impl IntoElement + use<> {
+    ) -> Div {
         let color = if awake {
             theme::palette().text_muted
         } else {
@@ -513,10 +586,7 @@ impl Elsewhere {
         // Nobody can say that a place whose zone is unknown is asleep.
         let awake = zone.is_none_or(|zone| waking::is_awake(zone, self.read_at(now).timestamp()));
         let hovered = self.hovered == Some(geonameid);
-        let anchor = self
-            .pinned
-            .as_ref()
-            .is_some_and(|pin| pin.anchor == Some(geonameid));
+        let anchor = self.held().is_some_and(|pin| pin.anchor == Some(geonameid));
         // Only a row whose zone resolved can anchor a pin.
         let known = reading.is_some();
         let (time, day) = match reading {
@@ -553,10 +623,7 @@ impl Elsewhere {
                                 }))
                         })
                         .child(time)
-                        // Whose clock the held moment was said in.
-                        .when(anchor, |cell| {
-                            cell.child(ring().border_color(rgb(theme::palette().yellow_dim)))
-                        }),
+                        .when(anchor, |cell| cell.child(anchor_ring())),
                 )
                 .into_any_element(),
         };

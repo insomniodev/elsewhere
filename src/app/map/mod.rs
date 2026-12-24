@@ -148,10 +148,12 @@ impl Elsewhere {
             .when(empty, |map| map.child(hint_over(div().inset_0())))
     }
 
-    /// What a fit frames, as shares of the world's width: the saved cities and
-    /// here's marker. Nothing with no city saved, which frames the world.
+    /// What a fit frames, as shares of the world's width: the saved cities, a
+    /// guest and here's marker. Nothing with no other place than here, which
+    /// frames the world.
     fn framed(&self) -> Vec<f32> {
-        if self.saved.is_empty() {
+        let guest = self.guest();
+        if self.saved.is_empty() && guest.is_none() {
             return Vec::new();
         }
         self.here
@@ -159,6 +161,7 @@ impl Elsewhere {
             .into_iter()
             .chain(self.saved.iter().copied())
             .filter_map(|geonameid| self.index.city(geonameid))
+            .chain(guest)
             .map(|city| {
                 geo::project(LonLat {
                     lon: city.longitude,

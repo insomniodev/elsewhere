@@ -3,8 +3,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    Axis, Context, Entity, Pixels, ScrollHandle, SharedString, Subscription, Task, Window, actions,
-    div, prelude::*, px, rgb,
+    App, Axis, Context, Entity, Focusable, Pixels, ScrollHandle, SharedString, Subscription, Task,
+    Window, actions, div, prelude::*, px, rgb,
 };
 use jiff::tz::TimeZone;
 use jiff::{RoundMode, Span, Unit, Zoned, ZonedRound};
@@ -31,6 +31,7 @@ use crate::clock;
 use crate::geo;
 use crate::here::Here;
 use crate::land;
+use crate::moment::Moment;
 use crate::saved;
 use crate::search::SearchIndex;
 use crate::settings::{self, Settings};
@@ -88,8 +89,9 @@ pub(crate) enum View {
 /// A what-if time in effect.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Pin {
-    /// The row the time was typed into. `None` for one scrubbed to, or picked
-    /// on the time bar.
+    /// The row the time was typed into, or the place it was said of in the
+    /// search bar, which need not be saved. `None` for one scrubbed to, or
+    /// picked on the time bar.
     pub(crate) anchor: Option<u32>,
     /// The instant every row reads from, held in home's zone.
     pub(crate) at: Zoned,
@@ -152,6 +154,10 @@ pub struct Elsewhere {
     page_scroll: ScrollHandle,
     /// `None` follows the real clock.
     pinned: Option<Pin>,
+    /// The moment the search bar reads, which every view shows over `pinned`
+    /// for as long as its text stands there. Taken from the bar each render
+    /// rather than kept, so it cannot outlast the text.
+    typed: Option<Pin>,
     /// `pinned` as it was when the editor opened, live time included, so
     /// cancelling puts back exactly that, less an anchor removed meanwhile.
     /// `None` while no editor is open.
@@ -194,8 +200,10 @@ impl Elsewhere {
         cx: &mut Context<Self>,
     ) -> Self {
         let index = Rc::new(SearchIndex::new(cities::load()));
-        let picker = cx.new(|cx| SearchPicker::new(index.clone(), window, cx));
-        cx.subscribe(&picker, Self::picked).detach();
+        let mono = row::mono(cx);
+        let picker = cx.new(|cx| SearchPicker::new(index.clone(), mono.clone(), window, cx));
+        cx.subscribe_in(&picker, window, Self::picked).detach();
+        cx.observe_in(&picker, window, Self::typing).detach();
 
         let loaded = saved::load();
         let saved_unreadable = loaded.as_ref().err().map(|e| unreadable(e, "changes"));
@@ -266,6 +274,7 @@ impl Elsewhere {
             reveal_pending: false,
             reveal_timer: None,
             pinned: None,
+            typed: None,
             pre_edit: None,
             editing: None,
             saved_scroll: ScrollHandle::new(),
@@ -278,19 +287,94 @@ impl Elsewhere {
             scrub_carry: 0.,
             pointing: time_bar::Pointing::default(),
             focus: Focus::new(cx),
-            mono: row::mono(cx),
+            mono,
             _tick: tick(cx),
         }
     }
 
     fn picked(
         &mut self,
-        _picker: Entity<SearchPicker>,
+        _picker: &Entity<SearchPicker>,
         event: &SearchEvent,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let SearchEvent::Picked(geonameid) = event;
-        self.save(*geonameid, cx);
+        match event {
+            SearchEvent::Picked(geonameid) => self.save(*geonameid, cx),
+            SearchEvent::Held { moment, keep } => {
+                let pin = self.pin_of(moment);
+                // As a pick shows where its row is.
+                if let Some(anchor) = pin.anchor {
+                    self.reveal_row(anchor, cx);
+                }
+                self.pinned = Some(pin);
+                if let Some(place) = moment.place.filter(|_| *keep) {
+                    self.save(place, cx);
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    /// An open editor would keep showing its own time over the one the search
+    /// bar previews, so it closes as tab out of it does, but for the focus,
+    /// which stays with the typing.
+    fn typing(
+        &mut self,
+        picker: Entity<SearchPicker>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.editing.is_some() && picker.read(cx).moment().is_some() {
+            self.settle_editor(window, cx);
+            window.focus(&picker.focus_handle(cx), cx);
+        }
+    }
+
+    /// `moment` as every view reads one. Said of the very city here's own row
+    /// stands for, it is in here's clock, and no view shows here twice.
+    fn pin_of(&mut self, moment: &Moment) -> Pin {
+        let seat = self.here.seat.filter(|_| self.here.city.is_none());
+        let anchor = moment.place.filter(|place| seat != Some(*place));
+        if let Some(city) = anchor.and_then(|place| self.index.city(place)) {
+            self.zones.resolve(&city.timezone);
+        }
+        Pin {
+            anchor,
+            at: moment.said.with_time_zone(Zoned::now().time_zone().clone()),
+        }
+    }
+
+    /// At the top of each render, before anything reads the time.
+    fn refresh_typed(&mut self, cx: &App) {
+        let moment = self.picker.read(cx).moment().cloned();
+        self.typed = moment.map(|moment| self.pin_of(&moment));
+    }
+
+    /// Holds the moment the search bar reads and clears the bar, as Enter
+    /// there does, for whatever is about to move that moment or end it.
+    pub(super) fn settle_typed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if let Some(pin) = self.typed.take() {
+            self.pinned = Some(pin);
+            self.picker
+                .update(cx, |picker, cx| picker.reset(window, cx));
+        }
+    }
+
+    /// The moment every view reads in the real clock's place, if any: the one
+    /// being typed, else the one held.
+    fn held(&self) -> Option<&Pin> {
+        self.typed.as_ref().or(self.pinned.as_ref())
+    }
+
+    /// The place a moment was said of that is not on the list, which joins it
+    /// for as long as the moment is held.
+    fn guest(&self) -> Option<&City> {
+        let anchor = self.held()?.anchor?;
+        if self.saved.contains(&anchor) {
+            return None;
+        }
+        self.index.city(anchor)
     }
 
     /// Writes the list to disk, unless the file could not be read at startup,
@@ -360,7 +444,8 @@ impl Elsewhere {
     /// Holds `at`, a time with no row behind it: a step, or one picked on the
     /// time bar. So it keeps any anchor already pinned and otherwise reads as
     /// here.
-    fn hold(&mut self, at: Zoned, cx: &mut Context<Self>) {
+    fn hold(&mut self, at: Zoned, window: &Window, cx: &mut Context<Self>) {
+        self.settle_typed(window, cx);
         let anchor = self.pinned.as_ref().and_then(|pin| pin.anchor);
         self.pinned = Some(Pin { anchor, at });
         cx.notify();
@@ -405,9 +490,7 @@ impl Elsewhere {
 
     /// The instant every view reads: a pin simply stands in for the clock.
     fn shown(&self) -> Zoned {
-        self.pinned
-            .as_ref()
-            .map_or_else(Zoned::now, |pin| pin.at.clone())
+        self.held().map_or_else(Zoned::now, |pin| pin.at.clone())
     }
 
     /// The instant the places' clocks are read at: `now`, the shown one, but
@@ -424,13 +507,13 @@ impl Elsewhere {
 
     /// Whether the places' times are other than the real one, and colored so.
     fn reads_held(&self) -> bool {
-        self.pinned.is_some() || self.pointing.peeked().is_some()
+        self.held().is_some() || self.pointing.peeked().is_some()
     }
 
     /// The city whose clock a held moment was said in, and that clock. `None`
     /// is here's.
     fn anchor(&self) -> Option<(&City, &TimeZone)> {
-        let city = self.index.city(self.pinned.as_ref()?.anchor?)?;
+        let city = self.index.city(self.held()?.anchor?)?;
         Some((city, self.zones.get(&city.timezone)?))
     }
 
@@ -458,8 +541,8 @@ impl Elsewhere {
             return;
         }
         self.close_editor(window, cx);
-        if let Some(at) = stepped(&self.shown(), self.pinned.is_none(), steps) {
-            self.hold(at, cx);
+        if let Some(at) = stepped(&self.shown(), self.held().is_none(), steps) {
+            self.hold(at, window, cx);
         }
     }
 }
@@ -547,24 +630,24 @@ impl Render for Elsewhere {
             self.hovered = None;
         }
 
+        self.refresh_typed(cx);
         // One reading for the whole pass, so the rows agree.
         let now = self.shown();
         self.refresh_here(&now);
         self.refresh_peek(&now, window);
         let order = self.order();
         // A search in progress floats its results over the list, so the hint
-        // waits until the input is clear again.
-        let empty = order.is_empty() && !self.picker.read(cx).searching();
+        // waits until the input is clear again, and a guest is in its place.
+        let empty = order.is_empty() && self.guest().is_none() && !self.picker.read(cx).searching();
         self.picker
-            .update(cx, |picker, _| picker.set_saved(&self.saved));
+            .update(cx, |picker, _| picker.follow(&self.saved, self.format));
         // A saved city in the zone stands in for here's row.
         let here_row = self.here.city.is_none();
         if self.reveal_pending {
             self.reveal_pending = false;
-            if let Some(i) = self
-                .revealed
-                .and_then(|id| order.iter().position(|o| *o == id))
-            {
+            let guest = self.guest().map(|city| city.geonameid);
+            let mut rows = order.iter().copied().chain(guest);
+            if let Some(i) = self.revealed.and_then(|id| rows.position(|o| o == id)) {
                 // Rows follow here's row, if it is shown. Held by the handle
                 // until the list is next laid out, should another view be up.
                 self.saved_scroll.scroll_to_item(i + usize::from(here_row));
@@ -668,6 +751,7 @@ impl Elsewhere {
                                     .children(order.iter().filter_map(|geonameid| {
                                         self.render_row(*geonameid, &now, dragging, cx)
                                     }))
+                                    .children(self.render_guest_row(&now, cx))
                                     .when(
                                         !self.by_clock && dragging && self.drag.is_some(),
                                         |list| list.child(self.render_drop_tail(cx)),

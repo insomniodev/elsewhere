@@ -2,8 +2,8 @@
 //! hover and click like the list's rows do.
 
 use gpui::{
-    AnyElement, Context, ElementId, MouseButton, PathBuilder, Pixels, Point, Rems, Size, canvas,
-    deferred, div, point, prelude::*, px, rems, rgb, rgba,
+    AnyElement, Context, Div, ElementId, MouseButton, PathBuilder, Pixels, Point, Rems, Size,
+    Stateful, canvas, deferred, div, point, prelude::*, px, rems, rgb, rgba,
 };
 use jiff::Zoned;
 
@@ -31,7 +31,8 @@ const LABEL_REACHES: [f32; 4] = [12.0, 24.0, 36.0, 48.0];
 const LEADER_WIDTH: Pixels = px(1.);
 
 /// A label is a chip: the time on its first line, the name under it and,
-/// for here, the tag under that. The time is the larger, being what is read.
+/// under that, the tag for here or the button for a guest. The time is the
+/// larger, being what is read.
 const TIME_LINE: f32 = 16.0;
 const NAME_LINE: f32 = 14.0;
 const CHIP_PAD_X: f32 = 5.0;
@@ -50,11 +51,8 @@ fn name_size() -> Rems {
     rems(0.6875)
 }
 
-/// Only here's chip has the third line.
-fn chip_height(home: bool) -> f32 {
-    let lines = TIME_LINE + NAME_LINE + if home { NAME_LINE } else { 0.0 };
-    lines + 2.0 * (CHIP_PAD_Y + CHIP_EDGE)
-}
+/// A guest's button, a line of its own under the name.
+const KEEP_LINE: f32 = 18.0;
 
 const PART_GAP: Pixels = px(4.);
 
@@ -62,9 +60,10 @@ const PART_GAP: Pixels = px(4.);
 const LABEL_GROUP: &str = "map-label";
 
 struct Marker {
-    /// `None` for here's own marker, which is not a saved city: it is neither
-    /// removed nor opens the editor.
+    /// `None` for here's own marker, which stands for no city.
     geonameid: Option<u32>,
+    /// On the list, so it can be removed and its time opens the editor.
+    saved: bool,
     /// In the map rect's own coordinates.
     centre: Point<f32>,
     tip: String,
@@ -75,6 +74,29 @@ struct Marker {
     known: bool,
     /// Here, whether a saved city or the zone's seat.
     home: bool,
+}
+
+impl Marker {
+    fn saved(&self) -> Option<u32> {
+        self.geonameid.filter(|_| self.saved)
+    }
+
+    /// The place a moment was said of while it is not on the list.
+    fn guest(&self) -> Option<u32> {
+        self.geonameid.filter(|_| !self.saved)
+    }
+
+    /// Of the chip.
+    fn height(&self) -> f32 {
+        let third = if self.home {
+            NAME_LINE
+        } else if self.guest().is_some() {
+            KEEP_LINE
+        } else {
+            0.0
+        };
+        TIME_LINE + NAME_LINE + third + 2.0 * (CHIP_PAD_Y + CHIP_EDGE)
+    }
 }
 
 impl Elsewhere {
@@ -93,10 +115,7 @@ impl Elsewhere {
         let rect = layout.rect;
         let markers = self.markers(saved, now, rect.size);
         let dots: Vec<(f32, f32)> = markers.iter().map(|m| (m.centre.x, m.centre.y)).collect();
-        let sizes: Vec<(f32, f32)> = markers
-            .iter()
-            .map(|m| (CHIP_WIDTH, chip_height(m.home)))
-            .collect();
+        let sizes: Vec<(f32, f32)> = markers.iter().map(|m| (CHIP_WIDTH, m.height())).collect();
         // What the viewport shows of the map, so a label keeps clear of its
         // edges rather than of the map's, most of which is scrolled away.
         let left = -f32::from(self.map_scroll.offset().x) - f32::from(rect.origin.x);
@@ -147,7 +166,8 @@ impl Elsewhere {
 
     /// Order matters: `place` lets earlier markers win, and the saved order is
     /// the one the user arranged. Here's own marker, when no saved city is in
-    /// the zone, goes first: it is the reader's place.
+    /// the zone, goes first: it is the reader's place. A guest goes last, so
+    /// the others hold still as it comes and goes.
     fn markers(&self, saved: &[u32], now: &Zoned, size: Size<Pixels>) -> Vec<Marker> {
         // At the zone's seat, so a zone no saved city is in still gets one;
         // a zone no city keeps has nowhere to go, and the list carries here
@@ -163,6 +183,7 @@ impl Elsewhere {
                 let reading = self.reading(now, &self.here.zone);
                 Marker {
                     geonameid: None,
+                    saved: false,
                     centre: centre(city.longitude, city.latitude, size),
                     tip: self.here_detail(now),
                     name: self.here.name.clone(),
@@ -173,8 +194,10 @@ impl Elsewhere {
                 }
             });
 
-        let cities = saved.iter().filter_map(|geonameid| {
-            let city = self.index.city(*geonameid)?;
+        let guest = self.guest().map(|city| (city, false));
+        let saved = saved.iter().filter_map(|id| self.index.city(*id));
+        let cities = saved.map(|city| (city, true)).chain(guest);
+        let cities = cities.map(|(city, saved)| {
             let zone = self.zones.get(&city.timezone);
             let reading = zone.map(|zone| self.reading(now, zone));
             let known = reading.is_some();
@@ -182,10 +205,11 @@ impl Elsewhere {
                 Some(reading) => (reading.time, reading.day),
                 None => (clock::UNKNOWN.to_string(), None),
             };
-            let home = self.here.city == Some(*geonameid);
+            let home = self.here.city == Some(city.geonameid);
             let tip = clock::city_detail(&self.index.label(city), zone, now);
-            Some(Marker {
-                geonameid: Some(*geonameid),
+            Marker {
+                geonameid: Some(city.geonameid),
+                saved,
                 centre: centre(city.longitude, city.latitude, size),
                 tip,
                 name: city.name.clone(),
@@ -193,7 +217,7 @@ impl Elsewhere {
                 day,
                 known,
                 home,
-            })
+            }
         });
         seat.into_iter().chain(cities).collect()
     }
@@ -209,10 +233,12 @@ impl Elsewhere {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // Without a label, the tooltip is the only place to read the time.
-        let tip = if unlabelled {
-            format!("{} · {}", marker.tip, marker.time)
-        } else {
-            marker.tip.clone()
+        let tip = match marker.guest() {
+            Some(_) if unlabelled => {
+                format!("{} · {} · click to keep it", marker.tip, marker.time)
+            }
+            None if unlabelled => format!("{} · {}", marker.tip, marker.time),
+            _ => marker.tip.clone(),
         };
         let id = match marker.geonameid {
             Some(geonameid) => ElementId::from(("dot", geonameid as usize)),
@@ -236,6 +262,10 @@ impl Elsewhere {
                     .h(DOT)
                     .rounded_full()
                     .bg(rgb(theme::palette().blue))
+                    // There for the held moment alone, so in its color.
+                    .when(marker.guest().is_some(), |dot| {
+                        dot.bg(rgb(theme::palette().yellow))
+                    })
                     .when(marker.home, |dot| {
                         dot.bg(rgb(theme::palette().bg))
                             .border(px(1.5))
@@ -249,8 +279,19 @@ impl Elsewhere {
                     )
                     .group_hover("dot", |style| style.bg(rgb(theme::palette().text))),
             );
+        // A guest's button is on its label, or on its dot without one.
+        if let Some(geonameid) = marker.guest().filter(|_| unlabelled) {
+            let keep = &self.focus.keep;
+            return ringed(keyboard_only(dot.track_focus(keep)), self.focus.on(keep))
+                .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                    cx.stop_propagation()
+                })
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _event, _window, cx| this.save(geonameid, cx)))
+                .into_any_element();
+        }
         // Here's marker does not edit, so a press on it pans.
-        let Some(geonameid) = marker.geonameid else {
+        let Some(geonameid) = marker.saved() else {
             return dot.into_any_element();
         };
         let Some(focus) = self.focus.row(geonameid).cloned() else {
@@ -262,16 +303,11 @@ impl Elsewhere {
         // A stop in the tab order with its row's keys, but for moving: the
         // map has no order to move it in. Ringed rather than lit, so focus
         // and a hover read apart.
-        keyboard_only(dot.track_focus(&focus))
+        ringed(keyboard_only(dot.track_focus(&focus)), focused)
             .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                 cx.stop_propagation()
             })
             .key_context("Row")
-            .when(focused, |dot| {
-                dot.rounded_full()
-                    .border_1()
-                    .border_color(rgb(theme::palette().blue))
-            })
             .on_action(
                 cx.listener(move |this, _: &Remove, window, cx| this.delete(geonameid, window, cx)),
             )
@@ -284,13 +320,14 @@ impl Elsewhere {
             .into_any_element()
     }
 
-    /// A chip, its lines kept to the left: the time, then the name and, for
-    /// here, the tag. The time opens the same what-if editor a row's does. A
-    /// saved city's label shows its remove button while hovered, beside the
-    /// chip on the side away from the dot: before it when `leading`, the
-    /// label lying left of its dot or hard against the viewport's right
-    /// edge. The button is no part of the label's placement, so it may lie
-    /// over a neighbour for as long as the hover lasts.
+    /// A chip, its lines kept to the left: the time, then the name and the
+    /// tag for here or the button for a guest. A saved city's time opens the
+    /// same what-if editor its row's does, and its label shows its remove
+    /// button while hovered, beside the chip on the side away from the dot:
+    /// before it when `leading`, the label lying left of its dot or hard
+    /// against the viewport's right edge. The button is no part of the
+    /// label's placement, so it may lie over a neighbour for as long as the
+    /// hover lasts.
     fn render_label(
         &self,
         marker: &Marker,
@@ -305,7 +342,7 @@ impl Elsewhere {
             .filter(|(editing, _)| marker.geonameid == Some(*editing))
             .map(|(_, input)| input);
         let editing = input.is_some();
-        let editable = marker.geonameid.filter(|_| marker.known);
+        let editable = marker.saved().filter(|_| marker.known);
         let reading = match input {
             // Bigger than the time, so the chip grows to hold it for as
             // long as it is open.
@@ -344,7 +381,7 @@ impl Elsewhere {
                 .into_any_element(),
         };
         // A press on it removes rather than pans.
-        let remove = marker.geonameid.map(|geonameid| {
+        let remove = marker.saved().map(|geonameid| {
             self.render_remove_small(geonameid, LABEL_GROUP, cx)
                 .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                     cx.stop_propagation()
@@ -387,7 +424,7 @@ impl Elsewhere {
             // The editor may be wider than the chip, never narrower.
             .min_w(px(CHIP_WIDTH))
             .when(!editing, |body| {
-                body.w(px(CHIP_WIDTH)).h(px(chip_height(marker.home)))
+                body.w(px(CHIP_WIDTH)).h(px(marker.height()))
             })
             .child(top)
             .child(
@@ -410,7 +447,16 @@ impl Elsewhere {
                         .text_size(name_size())
                         .line_height(px(NAME_LINE)),
                 )
-            });
+            })
+            .children(marker.guest().map(|geonameid| {
+                // A press on it keeps rather than pans.
+                self.render_keep(geonameid, cx)
+                    .text_size(name_size())
+                    .line_height(px(KEEP_LINE - 4.))
+                    .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                        cx.stop_propagation()
+                    })
+            }));
         div()
             .group(LABEL_GROUP)
             .absolute()
@@ -425,6 +471,15 @@ impl Elsewhere {
             .children(after)
             .into_any_element()
     }
+}
+
+/// A dot's focus ring, round as the dot is.
+fn ringed(dot: Stateful<Div>, focused: bool) -> Stateful<Div> {
+    dot.when(focused, |dot| {
+        dot.rounded_full()
+            .border_1()
+            .border_color(rgb(theme::palette().blue))
+    })
 }
 
 /// The lines tying the labels set apart from their dots back to them, each

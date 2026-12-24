@@ -26,6 +26,8 @@ pub(super) struct Focus {
     pub(super) repository: FocusHandle,
     pub(super) third_party: FocusHandle,
     pub(super) unpin: FocusHandle,
+    /// The guest's button, on its row or by its dot.
+    pub(super) keep: FocusHandle,
     pub(super) notice_action: FocusHandle,
     pub(super) notice_dismiss: FocusHandle,
     /// A row's, which its dot on the map shares. Kept after a removal, so
@@ -56,6 +58,7 @@ impl Focus {
             repository: cx.focus_handle(),
             third_party: cx.focus_handle(),
             unpin: cx.focus_handle(),
+            keep: cx.focus_handle(),
             notice_action: cx.focus_handle(),
             notice_dismiss: cx.focus_handle(),
             rows: HashMap::new(),
@@ -96,8 +99,9 @@ pub(super) fn ring() -> Div {
 }
 
 impl Elsewhere {
-    /// The stops in order: search, the view's cities, the footer, then the
-    /// time bar's and notice's, which come and go without moving the rest.
+    /// The stops in order: search, the view's cities and a guest's button, the
+    /// footer, then the time bar's and notice's, which come and go without
+    /// moving the rest.
     /// `order` is the list's; `here_row` whether here's row tops it. Also
     /// puts focus back on a stop when its own has gone away.
     pub(super) fn tab_stops(
@@ -173,8 +177,15 @@ impl Elsewhere {
                     .filter_map(|geonameid| Some((self.focus.row(*geonameid)?.clone(), None))),
             ),
         }
+        if self.guest().is_some() {
+            let item = match self.view {
+                View::List => Some(order.len() + usize::from(here_row)),
+                View::Map => None,
+            };
+            stops.push((self.focus.keep.clone(), item));
+        }
         stops.extend(self.footer_stops().into_iter().map(|handle| (handle, None)));
-        if self.pinned.is_some() {
+        if self.held().is_some() {
             stops.push((self.focus.unpin.clone(), None));
         }
     }

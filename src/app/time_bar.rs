@@ -166,8 +166,10 @@ impl Header {
 }
 
 impl Elsewhere {
-    /// Lets go of the track too, or a drag still on would hold the time again.
+    /// Lets go of the track too, or a drag still on would hold the time again,
+    /// and clears a moment typed in the search bar, which would stay shown.
     pub(super) fn unpin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settle_typed(window, cx);
         self.pinned = None;
         self.pointing.press = None;
         self.close_editor(window, cx);
@@ -231,7 +233,7 @@ impl Elsewhere {
         self.pointing.press = Some(Press {
             from: event.position,
             moment: self.shown(),
-            live: self.pinned.is_none(),
+            live: self.held().is_none(),
             dragging: false,
         });
         cx.notify();
@@ -261,7 +263,7 @@ impl Elsewhere {
         if live {
             self.pinned = None;
         } else if let Some(at) = at {
-            self.hold(at, cx);
+            self.hold(at, window, cx);
         }
         cx.notify();
     }
@@ -280,7 +282,7 @@ impl Elsewhere {
         self.pointing.spent = Some(event.position);
         if let Some(at) = peeked.filter(|_| pressed) {
             self.close_editor(window, cx);
-            self.hold(at, cx);
+            self.hold(at, window, cx);
         }
         cx.notify();
     }
@@ -318,7 +320,8 @@ impl Elsewhere {
     }
 
     /// Every place the list shows, by name and zone: here's own row, if it has
-    /// one, and each saved city. `None` for a zone this machine does not know.
+    /// one, each saved city and a guest. `None` for a zone this machine does
+    /// not know.
     fn places(&self) -> (Vec<&str>, Vec<Option<&TimeZone>>) {
         let here = self
             .here
@@ -329,6 +332,7 @@ impl Elsewhere {
             .saved
             .iter()
             .filter_map(|geonameid| self.index.city(*geonameid))
+            .chain(self.guest())
             .map(|city| (city.name.as_str(), self.zones.get(&city.timezone)));
         here.into_iter().chain(saved).unzip()
     }
@@ -359,7 +363,7 @@ impl Elsewhere {
     }
 
     fn header(&self, said: &Zoned, places: &[Option<&TimeZone>]) -> Header {
-        let (when, whose) = if self.pinned.is_some() {
+        let (when, whose) = if self.held().is_some() {
             let place = self.anchor().map(|(city, _)| city.name.as_str());
             let (when, whose) = clock::moment(said, place, self.format);
             (when, Some(whose))
@@ -384,7 +388,7 @@ impl Elsewhere {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let palette = theme::palette();
-        let held = self.pinned.is_some();
+        let held = self.held().is_some();
         let Header { when, whose, awake } = self.header(said, places);
         let when = if held {
             StyledText::new(when)
@@ -637,7 +641,7 @@ impl Elsewhere {
     /// Marks the moment on the track and on every row's strip, which each give
     /// it their own height.
     pub(super) fn playhead(&self) -> Div {
-        let color = match self.pinned {
+        let color = match self.held() {
             Some(_) => theme::palette().yellow,
             None => theme::palette().blue,
         };

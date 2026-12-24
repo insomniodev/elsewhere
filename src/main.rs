@@ -13,6 +13,7 @@ mod clock;
 mod geo;
 mod here;
 mod land;
+mod moment;
 mod saved;
 mod search;
 mod settings;
@@ -73,6 +74,11 @@ fn main() {
                 KeyBinding::new("enter", app::Commit, Some("PinEditor")),
                 KeyBinding::new("escape", app::Cancel, Some("PinEditor")),
                 KeyBinding::new("enter", app::search::Confirm, Some("SearchPicker")),
+                KeyBinding::new(
+                    secondary("cmd-enter", "ctrl-enter"),
+                    app::search::ConfirmKeeping,
+                    Some("SearchPicker"),
+                ),
                 KeyBinding::new("escape", app::search::Clear, Some("SearchPicker")),
                 KeyBinding::new("up", app::search::MoveUp, Some("SearchPicker")),
                 KeyBinding::new("down", app::search::MoveDown, Some("SearchPicker")),
