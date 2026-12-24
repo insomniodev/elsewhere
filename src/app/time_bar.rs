@@ -42,6 +42,9 @@ const LABEL_DROP: Pixels = px(1.);
 const RULE_GAP: Pixels = px(4.);
 /// The least room between a label and the track's ends.
 const LABEL_CLEAR: Pixels = px(3.);
+/// And between a label and the playhead: no more, or half past would lose the
+/// hour beside it at the default width.
+const PLAYHEAD_CLEAR: Pixels = px(1.);
 
 const PLAYHEAD: Pixels = px(2.);
 
@@ -259,13 +262,17 @@ impl Elsewhere {
 
 /// The hours along the track's foot, and a rule where each date begins. Drawn
 /// in a canvas, as a label is only placed once measured: one the track's end
-/// would cut is left out, since half of a "12" reads as another hour.
+/// would cut is left out, since half of a "12" reads as another hour, and so
+/// is one the playhead would run through, as the header says that time and
+/// date. A date's rule stays without its label.
 fn axis(marks: Vec<(f32, Mark)>, format: Format) -> impl IntoElement {
     canvas(
         |_bounds, _window, _cx| {},
         move |track, (), window, cx| {
             let palette = theme::palette();
             let font = window.text_style().font();
+            let playhead = track.left() + track.size.width * waking::MOMENT;
+            let keep_off = PLAYHEAD / 2. + PLAYHEAD_CLEAR;
             for (at, mark) in marks {
                 let x = track.left() + track.size.width * at;
                 let (text, color) = match mark {
@@ -293,8 +300,10 @@ fn axis(marks: Vec<(f32, Mark)>, format: Format) -> impl IntoElement {
                         x + RULE_GAP
                     }
                 };
+                let right = left + line.width;
                 let fits = left >= track.left() + LABEL_CLEAR
-                    && left + line.width <= track.right() - LABEL_CLEAR;
+                    && right <= track.right() - LABEL_CLEAR
+                    && (right <= playhead - keep_off || left >= playhead + keep_off);
                 if fits {
                     let origin = point(left, track.bottom() - LABEL_DROP - LABEL_LINE);
                     // A label that fails to paint is only a label missing.
