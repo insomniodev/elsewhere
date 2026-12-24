@@ -3,11 +3,9 @@ use gpui::{
 };
 
 use super::button::Button;
-use super::focus::Focus;
 use super::page::Page;
 use super::tooltip::Tooltip;
 use super::{Elsewhere, View};
-use crate::clock::Format;
 use crate::theme;
 
 /// The map reads it to know the room it has.
@@ -18,39 +16,6 @@ const MODIFIER: &str = if cfg!(target_os = "macos") {
     "cmd"
 } else {
     "ctrl"
-};
-
-struct Toggle {
-    id: &'static str,
-    icon: &'static str,
-    /// Glyphs fill their box unevenly: a circle runs edge to edge where the
-    /// signpost leaves a margin, so drawn equal it looks bigger.
-    size: Pixels,
-    /// Off, then on.
-    tips: [&'static str; 2],
-    /// A plain fn, so the element can outlive the borrow that built it.
-    click: fn(&mut Elsewhere, &mut Window, &mut Context<Elsewhere>),
-    on: fn(&Elsewhere) -> bool,
-    /// Why it does nothing now, when it doesn't apply. It stays in its slot
-    /// either way, so the controls never jump between views.
-    unavailable: fn(&Elsewhere) -> Option<&'static str>,
-    focus: fn(&Focus) -> &FocusHandle,
-}
-
-const FORMAT: Toggle = Toggle {
-    id: "format",
-    icon: "icons/clock-12.svg",
-    size: px(14.),
-    tips: ["show 12-hour time", "showing 12-hour time"],
-    click: Elsewhere::toggle_format,
-    on: |this| this.format == Format::Twelve,
-    // Every view shows here's time, even empty, except a map with no city to
-    // mark here at.
-    unavailable: |this| {
-        (this.saved.is_empty() && this.view == View::Map && this.here.place().is_none())
-            .then_some("add a city first")
-    },
-    focus: |focus| &focus.format,
 };
 
 struct Segment {
@@ -79,19 +44,6 @@ const VIEWS: [Segment; 2] = [
         key: '2',
     },
 ];
-
-const BY_CLOCK: Toggle = Toggle {
-    id: "by-clock",
-    icon: "icons/milestone.svg",
-    size: px(16.),
-    tips: ["order by clock", "ordered earliest to latest"],
-    click: Elsewhere::toggle_by_clock,
-    on: |this| this.by_clock,
-    // Not on the map at all, where there is no order: `render_order` gives
-    // the slot to the fit control.
-    unavailable: |this| (this.saved.len() < 2).then_some("add a city first"),
-    focus: |focus| &focus.by_clock,
-};
 
 impl Elsewhere {
     pub(super) fn switch(&mut self, to: View, window: &mut Window, cx: &mut Context<Self>) {
@@ -124,16 +76,19 @@ impl Elsewhere {
     /// places as it changes.
     pub(super) fn footer_stops(&self) -> Vec<FocusHandle> {
         let mut stops = self.focus.views.to_vec();
-        if (FORMAT.unavailable)(self).is_none() {
-            stops.push(self.focus.format.clone());
-        }
         if self.view == View::Map {
             stops.push(self.focus.fit.clone());
-        } else if (BY_CLOCK.unavailable)(self).is_none() {
+        } else if self.order_unavailable().is_none() {
             stops.push(self.focus.by_clock.clone());
         }
         stops.push(self.focus.settings.clone());
         stops
+    }
+
+    /// Why ordering does nothing now, when it doesn't apply. The button stays
+    /// in its slot either way, so the controls never jump.
+    fn order_unavailable(&self) -> Option<&'static str> {
+        (self.saved.len() < 2).then_some("add a city first")
     }
 
     fn toggle_by_clock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -142,43 +97,7 @@ impl Elsewhere {
         cx.notify();
     }
 
-    fn toggle_format(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.format = match self.format {
-            Format::TwentyFour => Format::Twelve,
-            Format::Twelve => Format::TwentyFour,
-        };
-        self.persist_settings(window, cx);
-        cx.notify();
-    }
-
-    fn render_toggle(
-        &self,
-        toggle: &'static Toggle,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let Toggle {
-            id,
-            icon,
-            size,
-            tips,
-            click,
-            on,
-            unavailable,
-            focus,
-        } = *toggle;
-        let reason = unavailable(self);
-        Button::new(id, icon, size)
-            .focus(focus(&self.focus).clone())
-            .on(on(self))
-            .disabled(reason.is_some())
-            .tooltip(Tooltip::live(cx.entity(), move |this| {
-                unavailable(this).unwrap_or(tips[on(this) as usize]).into()
-            }))
-            .on_click(cx.listener(move |this, _event, window, cx| click(this, window, cx)))
-            .build()
-    }
-
-    /// Each segment keeps the toggles' box, so the icons line up.
+    /// Each segment keeps the other buttons' box, so the icons line up.
     fn render_switch(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
@@ -209,12 +128,26 @@ impl Elsewhere {
             }))
     }
 
-    /// The last slot on the right: centring on the map, where there is no
-    /// order, and ordering on the list. One button either way, so the
-    /// format toggle beside it never moves.
+    /// The slot before settings: centring on the map, where there is no order,
+    /// and ordering on the list. One button either way, so the footer keeps
+    /// its shape between views.
     fn render_order(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.view != View::Map {
-            return self.render_toggle(&BY_CLOCK, cx).into_any_element();
+            return Button::new("by-clock", "icons/milestone.svg", px(16.))
+                .focus(self.focus.by_clock.clone())
+                .on(self.by_clock)
+                .disabled(self.order_unavailable().is_some())
+                .tooltip(Tooltip::live(cx.entity(), |this| {
+                    let tip = if this.by_clock {
+                        "ordered earliest to latest"
+                    } else {
+                        "order by clock"
+                    };
+                    this.order_unavailable().unwrap_or(tip).into()
+                }))
+                .on_click(cx.listener(|this, _event, window, cx| this.toggle_by_clock(window, cx)))
+                .build()
+                .into_any_element();
         }
         Button::new("fit", "icons/fit.svg", px(14.))
             .focus(self.focus.fit.clone())
@@ -243,7 +176,6 @@ impl Elsewhere {
                     .flex()
                     .flex_row()
                     .gap_1()
-                    .child(self.render_toggle(&FORMAT, cx))
                     .child(self.render_order(cx))
                     .child(
                         Button::new("settings", "icons/settings.svg", px(15.))

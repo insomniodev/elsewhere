@@ -11,6 +11,7 @@ use super::button::Button;
 use super::focus::keyboard_only;
 use super::scrollbar::scrollbar;
 use super::titlebar;
+use crate::clock::Format;
 use crate::theme::{self, Mode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +50,7 @@ impl Elsewhere {
     pub(super) fn page_stops(&self) -> Vec<FocusHandle> {
         let mut stops = vec![self.focus.page.clone(), self.focus.back.clone()];
         stops.extend(self.focus.themes.iter().cloned());
+        stops.push(self.focus.format.clone());
         if titlebar::FRAME_CHOICE {
             stops.push(self.focus.decorations.clone());
         }
@@ -66,6 +68,15 @@ impl Elsewhere {
         // The palette is read while rendering, so every view redraws.
         window.refresh();
         self.persist_settings(window, cx);
+    }
+
+    fn toggle_format(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.format = match self.format {
+            Format::TwentyFour => Format::Twelve,
+            Format::Twelve => Format::TwentyFour,
+        };
+        self.persist_settings(window, cx);
+        cx.notify();
     }
 
     fn toggle_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -156,6 +167,15 @@ impl Elsewhere {
         let groups = [
             section("appearance")
                 .child(self.render_theme_row(cx))
+                .child(self.render_switch_row(
+                    "format",
+                    "12-hour time",
+                    "show 6:00 pm rather than 18:00",
+                    self.format == Format::Twelve,
+                    &self.focus.format,
+                    Self::toggle_format,
+                    cx,
+                ))
                 .children(frame)
                 .into_any_element(),
             section("about")
