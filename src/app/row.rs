@@ -12,7 +12,7 @@ use super::button::Button;
 use super::drag::{DragRow, drop_target};
 use super::focus::{keyboard_only, ring};
 use super::here::{hint, tag};
-use super::notice::{Kind, Notice};
+use super::notice::{Kind, LINGER, Notice};
 use super::text_input::{PAD, TextInput};
 use super::tooltip::Tooltip;
 use super::{Cancel, Commit, Edit, Elsewhere, MoveDown, MoveUp, Pin, Remove};
@@ -71,10 +71,6 @@ const KEEP_LINE: Pixels = px(15.);
 /// Between rows. Under the last one too, where the playhead would otherwise
 /// be cut by the list's edge.
 const GAP: Pixels = px(6.);
-
-/// Long enough to notice a removal was a mistake, short enough that the
-/// notice is not still up long after.
-const UNDO: Duration = Duration::from_secs(8);
 
 /// How long a revealed row keeps its wash.
 const REVEAL: Duration = Duration::from_millis(1500);
@@ -162,7 +158,7 @@ impl Elsewhere {
                 .action("undo", move |this, window, cx| {
                     this.restore(geonameid, at, window, cx)
                 })
-                .timeout(UNDO),
+                .timeout(LINGER),
             cx,
         );
         self.persist(cx);

@@ -1,11 +1,14 @@
 use gpui::{
-    AnyElement, Context, FocusHandle, Pixels, SharedString, Window, div, prelude::*, px, rgb, rgba,
+    AnyElement, ClipboardItem, Context, FocusHandle, Pixels, SharedString, Window, div, prelude::*,
+    px, rgb, rgba,
 };
 
-use super::button::Button;
+use super::button::{self, Button};
+use super::notice::{Kind, LINGER, Notice};
 use super::page::Page;
 use super::tooltip::Tooltip;
 use super::{Elsewhere, View};
+use crate::message::{self, Place};
 use crate::theme;
 
 /// The map reads it to know the room it has.
@@ -33,7 +36,7 @@ const VIEWS: [Segment; 2] = [
         view: View::List,
         id: "show-list",
         icon: "icons/rows.svg",
-        tips: ["show as a list", "showing as a list"],
+        tips: ["show as rows", "showing as rows"],
         key: '1',
     },
     Segment {
@@ -81,6 +84,7 @@ impl Elsewhere {
         } else if self.order_unavailable().is_none() {
             stops.push(self.focus.by_clock.clone());
         }
+        stops.push(self.focus.copy.clone());
         stops.push(self.focus.settings.clone());
         stops
     }
@@ -95,6 +99,43 @@ impl Elsewhere {
         self.by_clock = !self.by_clock;
         self.persist_settings(window, cx);
         cx.notify();
+    }
+
+    /// Every line of the list, in its order and under its names.
+    fn listed(&self) -> Vec<Place<'_>> {
+        let here = self
+            .here
+            .city
+            .is_none()
+            .then(|| (self.here.name.clone(), Some(&self.here.zone)));
+        let order = self.order();
+        let saved = order
+            .iter()
+            .filter_map(|geonameid| self.index.city(*geonameid));
+        here.into_iter()
+            .chain(
+                saved
+                    .chain(self.guest())
+                    .map(|city| (self.index.label(city), self.zones.get(&city.timezone))),
+            )
+            .collect()
+    }
+
+    /// Copies what the list shows at the moment the time bar's header names:
+    /// one being typed, but not one only peeked at. Here goes by its name, as
+    /// "here" would be read as the reader's. The platform does not say whether
+    /// a write went through, so the notice takes it that it did.
+    fn copy_moment(&mut self, cx: &mut Context<Self>) {
+        let said = self.said(&self.shown());
+        let held_in = self.held().is_some().then(|| {
+            self.anchor()
+                .map_or(self.here.name.as_str(), |(city, _)| city.name.as_str())
+        });
+        let places = self.listed();
+        let text = message::message(&said, held_in, &places, self.format);
+        let copied = message::copied(places.len(), &said);
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.show_notice(Notice::new(Kind::Info, copied).timeout(LINGER), cx);
     }
 
     /// Each segment keeps the other buttons' box, so the icons line up.
@@ -147,16 +188,18 @@ impl Elsewhere {
                 }))
                 .on_click(cx.listener(|this, _event, window, cx| this.toggle_by_clock(window, cx)))
                 .build()
+                .w(button::HEIGHT)
                 .into_any_element();
         }
         Button::new("fit", "icons/fit.svg", px(14.))
             .focus(self.focus.fit.clone())
-            .tooltip(Tooltip::text("centre the map on your cities"))
+            .tooltip(Tooltip::text("centre the map on your places"))
             .on_click(cx.listener(|this, _event, _window, cx| {
                 this.map_frame.set(None);
                 cx.notify();
             }))
             .build()
+            .w(button::HEIGHT)
             .into_any_element()
     }
 
@@ -177,6 +220,15 @@ impl Elsewhere {
                     .flex_row()
                     .gap_1()
                     .child(self.render_order(cx))
+                    // Never disabled: here is always on the list.
+                    .child(
+                        Button::new("copy", "icons/copy.svg", px(15.))
+                            .focus(self.focus.copy.clone())
+                            .tooltip(Tooltip::text("copy this moment"))
+                            .on_click(cx.listener(|this, _event, _window, cx| this.copy_moment(cx)))
+                            .build()
+                            .w(button::HEIGHT),
+                    )
                     .child(
                         Button::new("settings", "icons/settings.svg", px(15.))
                             .focus(self.focus.settings.clone())
@@ -184,7 +236,8 @@ impl Elsewhere {
                             .on_click(cx.listener(|this, _event, window, cx| {
                                 this.open_page(Page::Settings, window, cx)
                             }))
-                            .build(),
+                            .build()
+                            .w(button::HEIGHT),
                     ),
             )
     }

@@ -11,7 +11,8 @@ use crate::theme;
 
 /// At least WCAG 2.5.8's 24 x 24; wider so the icons keep their rhythm.
 pub(super) const WIDTH: Pixels = px(28.);
-const HEIGHT: Pixels = px(24.);
+/// Also the width of one set square, where a gap keeps the icons apart.
+pub(super) const HEIGHT: Pixels = px(24.);
 
 /// A disabled button stays visible to say what it would do, and why it can't.
 const DISABLED_OPACITY: f32 = 0.4;

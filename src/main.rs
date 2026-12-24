@@ -13,6 +13,7 @@ mod clock;
 mod geo;
 mod here;
 mod land;
+mod message;
 mod moment;
 mod saved;
 mod search;

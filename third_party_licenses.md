@@ -3,10 +3,11 @@
 ## Lucide icons
 
 `assets/icons/milestone.svg`, `assets/icons/map.svg`,
-`assets/icons/rows.svg`, `assets/icons/fit.svg`, `assets/icons/x.svg`,
-`assets/icons/minus.svg`, `assets/icons/maximize-2.svg`,
-`assets/icons/minimize-2.svg`, `assets/icons/settings.svg` and
-`assets/icons/arrow-left.svg` are from [Lucide](https://lucide.dev).
+`assets/icons/rows.svg`, `assets/icons/fit.svg`, `assets/icons/copy.svg`,
+`assets/icons/x.svg`, `assets/icons/minus.svg`,
+`assets/icons/maximize-2.svg`, `assets/icons/minimize-2.svg`,
+`assets/icons/settings.svg` and `assets/icons/arrow-left.svg` are from
+[Lucide](https://lucide.dev).
 
 ISC License
 

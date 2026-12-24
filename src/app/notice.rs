@@ -1,15 +1,30 @@
-//! One message at a time, in a bar above the footer: what went wrong on disk
-//! now, or an undo. A new notice replaces the old.
+//! One message at a time, in a bar above the time bar: what went wrong on disk
+//! now, an undo, or that something was copied. A new notice replaces the old.
 
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{Context, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Pixels, SharedString, Window, div, prelude::*, px, rgb};
 
 use super::Elsewhere;
-use super::button::Button;
+use super::button::{self, Button};
 use super::tooltip::Tooltip;
 use crate::theme;
+
+/// Long enough to notice a removal was a mistake, short enough that the
+/// notice is not still up long after.
+pub(super) const LINGER: Duration = Duration::from_secs(8);
+
+/// The bar's with one line of text, and a line's own.
+const HEIGHT: Pixels = px(28.);
+const LINE: Pixels = px(16.);
+
+const INSET: Pixels = px(8.);
+/// The dismiss button brings the rest of its own room.
+const INSET_END: Pixels = px(4.);
+/// A failure's edge, which comes out of `INSET`, so its text lines up with
+/// any other's.
+const STRIPE: Pixels = px(2.);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -83,7 +98,7 @@ impl Elsewhere {
         cx.notify();
     }
 
-    /// Above the footer rather than under the search: the list keeps its top
+    /// Above the time bar rather than under the search: the list keeps its top
     /// edge and only loses room at the bottom, so no row moves when a notice
     /// comes or goes. Wraps rather than truncates, since a path and an error
     /// seldom fit one line at the window's narrowest.
@@ -95,36 +110,42 @@ impl Elsewhere {
             Button::label("notice-action", label.clone())
                 .focus(self.focus.notice_action.clone())
                 .rest(theme::palette().text)
-                .wash(rgb(theme::palette().surface_strong))
                 .on_click(cx.listener(move |this, _event, window, cx| {
                     this.dismiss_notice(cx);
                     run(this, window, cx);
                 }))
                 .build()
+                .flex_none()
         });
         Some(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
+                .flex_none()
                 .gap_1()
-                .min_h_6()
-                .py_0p5()
-                .pl_2()
-                .pr_0p5()
+                .min_h(HEIGHT)
+                .pl(INSET)
+                .pr(INSET_END)
                 .rounded_md()
-                .bg(rgb(theme::palette().surface))
+                .bg(rgb(theme::palette().panel))
                 // A stripe rather than a frame: enough to tell a failure
                 // without shouting over the list.
                 .when(failure, |bar| {
-                    bar.border_l_2().border_color(rgb(theme::palette().red))
+                    bar.pl(INSET - STRIPE)
+                        .border_l(STRIPE)
+                        .border_color(rgb(theme::palette().red))
                 })
                 .text_xs()
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
+                        // Its own, as the buttons are nearly the bar's height.
+                        .py((HEIGHT - LINE) / 2.)
+                        .line_height(LINE)
                         .line_clamp(3)
+                        .text_ellipsis()
                         .text_color(rgb(if failure {
                             theme::palette().text
                         } else {
@@ -136,12 +157,12 @@ impl Elsewhere {
                 .child(
                     Button::new("notice-dismiss", "icons/x.svg", px(12.))
                         .focus(self.focus.notice_dismiss.clone())
-                        .rest(theme::palette().text_muted)
                         .hover(theme::palette().text)
-                        .wash(rgb(theme::palette().surface_strong))
                         .tooltip(Tooltip::text("dismiss"))
                         .on_click(cx.listener(|this, _event, _window, cx| this.dismiss_notice(cx)))
-                        .build(),
+                        .build()
+                        .flex_none()
+                        .w(button::HEIGHT),
                 ),
         )
     }

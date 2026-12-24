@@ -53,6 +53,9 @@ Or click a place's time and type another, or `Ctrl`+scroll over the map.
 The search reads a time too: `5pm`, `17:30 tokyo` or `lisbon 5pm fri`. Every
 place shows that moment as you type, and `Enter` holds it.
 
+The copy button in the footer copies the shown moment as text, a line for each
+place, to paste into a message.
+
 ## Architecture
 
 - A [gpui](https://www.gpui.rs) app. `src/app/` holds the UI: the search, and

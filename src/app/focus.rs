@@ -15,6 +15,7 @@ pub(super) struct Focus {
     pub(super) views: [FocusHandle; 2],
     pub(super) fit: FocusHandle,
     pub(super) by_clock: FocusHandle,
+    pub(super) copy: FocusHandle,
     pub(super) settings: FocusHandle,
     /// The open page, which takes focus as it opens so nothing wears a ring.
     pub(super) page: FocusHandle,
@@ -49,6 +50,7 @@ impl Focus {
             views: [cx.focus_handle(), cx.focus_handle()],
             fit: cx.focus_handle(),
             by_clock: cx.focus_handle(),
+            copy: cx.focus_handle(),
             settings: cx.focus_handle(),
             page: cx.focus_handle(),
             back: cx.focus_handle(),
