@@ -99,10 +99,11 @@ pub(super) struct Pointing {
     track: Rc<Cell<Option<Track>>>,
     /// A press on the track, until it is let go anywhere.
     press: Option<Press>,
-    /// Where the pointer rested when it last moved something, the time or a
-    /// row dragged across, or when a key was pressed. What it rests on is then
+    /// Where the pointer rested when it last clicked or moved something, on
+    /// the track or off it, or when a key was pressed. What it rests on is then
     /// not what it points at: the day may have slid under it, and a peek would
-    /// hide the time just set. `None` once it has moved on.
+    /// hide the time just set, or what was clicked, a search result say, may
+    /// have gone and left it over the track. `None` once it has moved on.
     spent: Option<Point<Pixels>>,
     /// What `peek` found as this frame was rendered.
     peeked: Option<Zoned>,
@@ -266,16 +267,18 @@ impl Elsewhere {
     }
 
     /// The end of a drag, or a click, which holds the time peeked at: the one
-    /// the line and the tooltip are showing, or nothing if there is none.
+    /// the line and the tooltip are showing, or nothing if there is none. A
+    /// click on anything else only spends the pointer, before it lands and
+    /// maybe uncovers the track.
     fn release(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if event.button != MouseButton::Left || self.pointing.press.is_none() {
+        if event.button != MouseButton::Left {
             return;
         }
         // None at the end of a drag.
         let peeked = self.peek(&self.shown(), window);
-        self.pointing.press = None;
+        let pressed = self.pointing.press.take().is_some();
         self.pointing.spent = Some(event.position);
-        if let Some(at) = peeked {
+        if let Some(at) = peeked.filter(|_| pressed) {
             self.close_editor(window, cx);
             self.hold(at, cx);
         }
