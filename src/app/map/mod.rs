@@ -15,7 +15,8 @@ use jiff::Zoned;
 use super::footer::FOOTER_HEIGHT;
 use super::here::hint_over;
 use super::scrollbar::scrollbar;
-use super::{Elsewhere, GAP, PAD_BOTTOM, time_bar};
+use super::{Elsewhere, GAP, PAD_BOTTOM, View, time_bar};
+use crate::cities::City;
 use crate::clock;
 use crate::geo::{self, LonLat};
 use crate::theme;
@@ -39,6 +40,10 @@ const SUN_RAYS: usize = 8;
 const RAY_FROM: f32 = 4.0;
 const RAY_TO: f32 = 6.5;
 const RAY_WIDTH: Pixels = px(1.);
+
+/// What a place brought into view keeps from the viewport's edges: enough for
+/// its label to hang under it.
+const REVEAL_ROOM: Pixels = px(pins::CHIP_WIDTH / 2.);
 
 /// Where the map looks, kept between fits so that neither a resize nor a
 /// notice reframes it. The height sets the scale, so a fit only turns the
@@ -67,6 +72,23 @@ pub(super) struct Layout {
 impl Layout {
     fn overflows(&self) -> bool {
         self.rect.size.width > self.viewport.width
+    }
+
+    /// Whether `x`, a share of the world's width, is in the viewport while
+    /// the content is scrolled to `offset`.
+    fn shows(&self, x: f32, offset: Pixels) -> bool {
+        let at = self.rect.origin.x + self.rect.size.width * x + offset;
+        (px(0.)..=self.viewport.width).contains(&at)
+    }
+
+    /// `frame`, moved no further than it takes to have `x` in view. A fit by
+    /// itself may not: cities further apart than the viewport is wide leave
+    /// it showing what lies between them.
+    fn reaching(&self, frame: Frame, x: f32) -> Frame {
+        let reach = ((self.viewport.width / 2. - REVEAL_ROOM) / self.rect.size.width).max(0.);
+        Frame {
+            middle: frame.middle.clamp(x - reach, x + reach),
+        }
     }
 }
 
@@ -162,14 +184,34 @@ impl Elsewhere {
             .chain(self.saved.iter().copied())
             .filter_map(|geonameid| self.index.city(geonameid))
             .chain(guest)
-            .map(|city| {
-                geo::project(LonLat {
-                    lon: city.longitude,
-                    lat: 0.0,
-                })
-                .0 as f32
-            })
+            .map(across)
             .collect()
+    }
+
+    /// Has the map bring the city into view on its next frame, unless it is
+    /// there already. Nothing while another view is up: the map opens centred
+    /// on the cities, wherever it was left.
+    pub(super) fn reveal_pin(&self, geonameid: u32) {
+        if self.view == View::Map
+            && let Some(city) = self.index.city(geonameid)
+        {
+            self.map_sought.set(Some(across(city)));
+        }
+    }
+
+    /// Reveals a guest new to the map, whether just named, back after another
+    /// or there as the map opens. Once, so the map can be panned off it.
+    pub(super) fn reveal_guest(&mut self) {
+        let guest = self
+            .guest()
+            .filter(|_| self.view == View::Map)
+            .map(|city| city.geonameid);
+        if guest != self.map_guest {
+            self.map_guest = guest;
+            if let Some(geonameid) = guest {
+                self.reveal_pin(geonameid);
+            }
+        }
     }
 
     /// Ctrl scrubs. A plain wheel is too easy to turn by accident, reaching
@@ -188,6 +230,7 @@ impl Elsewhere {
         let scroll = self.map_scroll.clone();
         let framed = self.framed();
         let frame = self.map_frame.clone();
+        let sought = self.map_sought.clone();
         let sun = geo::subsolar(now);
 
         canvas(
@@ -201,16 +244,23 @@ impl Elsewhere {
                 let bottom = window.viewport_size().height - (FOOTER_HEIGHT + GAP + PAD_BOTTOM);
                 let tallest = bottom - region.top() - (time_bar::height() + GAP);
                 let level = tallest / 2.;
-                let refit = frame.get().is_none() && viewport.width > px(0.);
-                let framing = match frame.get() {
+                let rect = fit(viewport, tallest, level);
+                let layout = Layout { viewport, rect };
+                // A place already in view leaves the map as it was panned.
+                let unseen = sought
+                    .take()
+                    .filter(|x| frame.get().is_none() || !layout.shows(*x, scroll.offset().x));
+                let refit = (frame.get().is_none() || unseen.is_some()) && viewport.width > px(0.);
+                let framing = match frame.get().filter(|_| !refit) {
                     Some(framing) => framing,
-                    None => frame_on(&framed),
+                    None => {
+                        let fitted = frame_on(&framed);
+                        unseen.map_or(fitted, |x| layout.reaching(fitted, x))
+                    }
                 };
                 if refit {
                     frame.set(Some(framing));
                 }
-                let rect = fit(viewport, tallest, level);
-                let layout = Layout { viewport, rect };
                 let before = remembered.get();
                 if refit || before != Some(layout) {
                     remembered.set(Some(layout));
@@ -345,6 +395,15 @@ impl Elsewhere {
         )
         .size_full()
     }
+}
+
+/// Where `city` stands across the world, as a share of its width.
+fn across(city: &City) -> f32 {
+    let place = LonLat {
+        lon: city.longitude,
+        lat: 0.0,
+    };
+    geo::project(place).0 as f32
 }
 
 /// Centres on `xs`, shares of the world's width: midway between the
@@ -491,6 +550,55 @@ mod tests {
     #[test]
     fn centres_the_world_with_no_cities() {
         assert_eq!(frame_on(&[]).middle, 0.5);
+    }
+
+    /// A world 1000 wide in a viewport of 400.
+    fn narrow() -> Layout {
+        Layout {
+            viewport: size(px(400.), px(350.)),
+            rect: Bounds::new(point(px(0.), px(0.)), size(px(1000.), px(350.))),
+        }
+    }
+
+    /// Whether `x` is in view once `frame` is mid-viewport.
+    fn seen(layout: Layout, frame: Frame, x: f32) -> bool {
+        let offset = layout.viewport.width / 2. - layout.rect.size.width * frame.middle;
+        layout.shows(x, offset)
+    }
+
+    #[test]
+    fn shows_what_the_viewport_is_scrolled_to() {
+        let offset = px(-300.);
+        for (x, shown) in [(0.29, false), (0.31, true), (0.69, true), (0.71, false)] {
+            assert_eq!(narrow().shows(x, offset), shown, "{x}");
+        }
+    }
+
+    #[test]
+    fn a_fit_that_shows_the_place_stays_as_it_is() {
+        let fitted = frame_on(&[0.4, 0.6]);
+        assert_eq!(narrow().reaching(fitted, 0.6), fitted);
+    }
+
+    #[test]
+    fn a_fit_between_far_cities_moves_to_the_one_sought() {
+        // Guayaquil and Tokyo, with neither in view midway.
+        let (guayaquil, tokyo) = (0.28, 0.89);
+        let fitted = frame_on(&[guayaquil, tokyo]);
+        assert!(!seen(narrow(), fitted, guayaquil) && !seen(narrow(), fitted, tokyo));
+        for (x, middle) in [(guayaquil, 0.28 + 0.155), (tokyo, 0.89 - 0.155)] {
+            let frame = narrow().reaching(fitted, x);
+            assert!(seen(narrow(), frame, x), "{frame:?}");
+            // No further than its room from the edge.
+            assert!((frame.middle - middle).abs() < 1e-6, "{frame:?}");
+        }
+    }
+
+    #[test]
+    fn a_viewport_too_narrow_for_the_room_centres_the_place() {
+        let mut layout = narrow();
+        layout.viewport.width = px(60.);
+        assert_eq!(layout.reaching(frame_on(&[]), 0.8).middle, 0.8);
     }
 
     #[test]

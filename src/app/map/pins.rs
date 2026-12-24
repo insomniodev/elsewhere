@@ -41,7 +41,7 @@ const CHIP_EDGE: f32 = 1.0;
 /// Every chip's, so they read as one set whatever their names: room for a
 /// long name or a twelve-hour time with its day. A longer name is cut with
 /// an ellipsis; the tooltip has it whole.
-const CHIP_WIDTH: f32 = 90.0;
+pub(super) const CHIP_WIDTH: f32 = 90.0;
 
 fn time_size() -> Rems {
     rems(0.8125)

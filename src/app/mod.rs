@@ -177,6 +177,12 @@ pub struct Elsewhere {
     /// The map's middle, kept between fits. `None` centres it on the cities
     /// on the next frame. Shared for the same reason as `map_layout`.
     map_frame: Rc<Cell<Option<map::Frame>>>,
+    /// A place the map has yet to have in view, as a share of the world's
+    /// width. Shared for the same reason, where it can tell whether it has.
+    map_sought: Rc<Cell<Option<f32>>>,
+    /// The guest the map last showed, to tell a new one by. `None` with
+    /// another view up.
+    map_guest: Option<u32>,
     /// A drag on the map's body in progress. Shared with the listeners that
     /// follow the pointer outside the map.
     map_pan: Rc<Cell<Option<map::Pan>>>,
@@ -283,6 +289,8 @@ impl Elsewhere {
             map_layout: Rc::new(Cell::new(None)),
             map_scroll: ScrollHandle::new(),
             map_frame: Rc::new(Cell::new(None)),
+            map_sought: Rc::new(Cell::new(None)),
+            map_guest: None,
             map_pan: Rc::new(Cell::new(None)),
             scrub_carry: 0.,
             pointing: time_bar::Pointing::default(),
@@ -303,9 +311,9 @@ impl Elsewhere {
             SearchEvent::Picked(geonameid) => self.save(*geonameid, cx),
             SearchEvent::Held { moment, keep } => {
                 let pin = self.pin_of(moment);
-                // As a pick shows where its row is.
+                // As a pick shows where its place is.
                 if let Some(anchor) = pin.anchor {
-                    self.reveal_row(anchor, cx);
+                    self.reveal(anchor, cx);
                 }
                 self.pinned = Some(pin);
                 if let Some(place) = moment.place.filter(|_| *keep) {
@@ -435,10 +443,10 @@ impl Elsewhere {
             }
             self.persist(cx);
         }
-        // New or already there, a pick shows where its row is: by clock drops
-        // a new one wherever its offset falls, and a saved one may be off
-        // screen.
-        self.reveal_row(geonameid, cx);
+        // New or already there, a pick shows where its place is: by clock drops
+        // a new row wherever its offset falls, and a saved one may be off
+        // screen, as a pin may on the map.
+        self.reveal(geonameid, cx);
     }
 
     /// Holds `at`, a time with no row behind it: a step, or one picked on the
@@ -631,6 +639,7 @@ impl Render for Elsewhere {
         }
 
         self.refresh_typed(cx);
+        self.reveal_guest();
         // One reading for the whole pass, so the rows agree.
         let now = self.shown();
         self.refresh_here(&now);

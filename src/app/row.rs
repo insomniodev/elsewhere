@@ -185,7 +185,7 @@ impl Elsewhere {
         }
         self.saved.insert(at.min(self.saved.len()), geonameid);
         self.persist(cx);
-        self.reveal_row(geonameid, cx);
+        self.reveal(geonameid, cx);
         if self.focus.notice_action.is_focused(window)
             && let Some(row) = self.focus.row(geonameid)
         {
@@ -213,9 +213,11 @@ impl Elsewhere {
         cx.notify();
     }
 
-    /// Scrolls the list to the row on its next frame and washes it briefly,
-    /// so a row that comes back, or is picked, is found where it landed.
-    pub(super) fn reveal_row(&mut self, geonameid: u32, cx: &mut Context<Self>) {
+    /// Scrolls the list to the row on its next frame, or the map to the pin,
+    /// and washes it briefly, so a place that comes back, or is picked, is
+    /// found where it landed.
+    pub(super) fn reveal(&mut self, geonameid: u32, cx: &mut Context<Self>) {
+        self.reveal_pin(geonameid);
         self.revealed = Some(geonameid);
         self.reveal_pending = true;
         // Replacing the task cancels an earlier reveal's fade.
