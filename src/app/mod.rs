@@ -39,7 +39,7 @@ use crate::theme::{self, Mode};
 use crate::waking::{self, STEP_MINUTES};
 use crate::zones;
 use focus::Focus;
-use notice::{Kind, Notice};
+use notice::{File, Kind, Notice, Notices};
 use page::Page;
 use scrollbar::scrollbar;
 use search::{SearchEvent, SearchPicker};
@@ -126,7 +126,7 @@ pub struct Elsewhere {
     theme: Mode,
     /// Follows the desktop's light or dark preference as it changes.
     _appearance: Subscription,
-    notice: Option<Notice>,
+    notices: Notices,
     /// Dropping it keeps the notice up.
     notice_timer: Option<Task<()>>,
     zones: clock::Zones,
@@ -248,10 +248,15 @@ impl Elsewhere {
             }));
         });
         // The list matters more, so its warning wins the one slot.
-        let notice = saved_unreadable
-            .clone()
-            .or_else(|| settings_unreadable.clone())
-            .map(|text| Notice::new(Kind::Failure, text));
+        let mut notices = Notices::default();
+        for (file, unreadable) in [
+            (File::Saved, &saved_unreadable),
+            (File::Settings, &settings_unreadable),
+        ] {
+            if let Some(text) = unreadable {
+                notices.remind(Notice::new(Kind::Failure(file), text.clone()));
+            }
+        }
 
         Self {
             picker,
@@ -270,7 +275,7 @@ impl Elsewhere {
             settings_settle: None,
             _bounds: bounds,
             _appearance: appearance,
-            notice,
+            notices,
             notice_timer: None,
             zones,
             here,
@@ -393,15 +398,18 @@ impl Elsewhere {
     /// in which case the warning comes back if it was dismissed.
     pub(super) fn persist(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = &self.saved_unreadable {
-            if self.notice.is_none() {
-                self.show_notice(Notice::new(Kind::Failure, text.clone()), cx);
-            }
+            let warning = Notice::new(Kind::Failure(File::Saved), text.clone());
+            self.notices.remind(warning);
+            cx.notify();
             return;
         }
-        if let Err(e) = saved::save(&self.saved) {
-            let notice =
-                Notice::new(Kind::Failure, e).action("retry", |this, _window, cx| this.persist(cx));
-            self.show_notice(notice, cx);
+        match saved::save(&self.saved) {
+            Ok(()) => self.notices.written(File::Saved),
+            Err(e) => {
+                let notice = Notice::new(Kind::Failure(File::Saved), e)
+                    .action("retry", |this, _window, cx| this.persist(cx));
+                self.show_notice(notice, cx);
+            }
         }
     }
 
@@ -423,17 +431,21 @@ impl Elsewhere {
             return;
         }
         if let Some(text) = &self.settings_unreadable {
-            if self.notice.is_none() {
-                self.show_notice(Notice::new(Kind::Failure, text.clone()), cx);
-            }
+            let warning = Notice::new(Kind::Failure(File::Settings), text.clone());
+            self.notices.remind(warning);
+            cx.notify();
             return;
         }
         match settings::save(&settings) {
-            Ok(()) => self.settings_written = settings,
+            Ok(()) => {
+                self.settings_written = settings;
+                self.notices.written(File::Settings);
+            }
             Err(e) => {
-                let notice = Notice::new(Kind::Failure, e).action("retry", |this, window, cx| {
-                    this.persist_settings(window, cx)
-                });
+                let notice = Notice::new(Kind::Failure(File::Settings), e)
+                    .action("retry", |this, window, cx| {
+                        this.persist_settings(window, cx)
+                    });
                 self.show_notice(notice, cx);
             }
         }

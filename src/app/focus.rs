@@ -125,7 +125,7 @@ impl Elsewhere {
         } else {
             self.view_stops(&mut stops, order, here_row);
         }
-        if let Some(notice) = &self.notice {
+        if let Some(notice) = self.notices.up() {
             if notice.has_action() {
                 stops.push((self.focus.notice_action.clone(), None));
             }

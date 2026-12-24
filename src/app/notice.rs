@@ -1,5 +1,6 @@
 //! One message at a time, in a bar above the time bar: what went wrong on disk
-//! now, an undo, or that something was copied. A new notice replaces the old.
+//! now, an undo, or that something was copied. A new notice replaces the old,
+//! but for a failure, which comes back after one that is not.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -29,8 +30,15 @@ const STRIPE: Pixels = px(2.);
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     Info,
-    /// Something the user should know did not happen.
-    Failure,
+    /// Something the user should know did not happen to a file.
+    Failure(File),
+}
+
+/// What the app writes, each on its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum File {
+    Saved,
+    Settings,
 }
 
 type Run = Rc<dyn Fn(&mut Elsewhere, &mut Window, &mut Context<Elsewhere>)>;
@@ -73,6 +81,56 @@ impl Notice {
         self.timeout = Some(after);
         self
     }
+
+    fn failed(&self) -> bool {
+        matches!(self.kind, Kind::Failure(_))
+    }
+}
+
+/// The one notice up, and a failure it was shown over.
+#[derive(Default)]
+pub(super) struct Notices {
+    up: Option<Notice>,
+    /// Unread, so it is back once `up` goes. Only ever under one that is not
+    /// itself a failure.
+    waiting: Option<Notice>,
+}
+
+impl Notices {
+    pub(super) fn up(&self) -> Option<&Notice> {
+        self.up.as_ref()
+    }
+
+    fn show(&mut self, notice: Notice) {
+        let failed = notice.failed();
+        let over = self.up.replace(notice);
+        if failed {
+            self.waiting = None;
+        } else if let Some(over) = over.filter(Notice::failed) {
+            self.waiting = Some(over);
+        }
+    }
+
+    /// Takes down the one up, read or timed out.
+    fn close(&mut self) {
+        self.up = self.waiting.take();
+    }
+
+    /// Brings back a failure that was dismissed, after any notice up. Nothing
+    /// if one is up or waiting already.
+    pub(super) fn remind(&mut self, failure: Notice) {
+        match &self.up {
+            None => self.up = Some(failure),
+            Some(up) if !up.failed() && self.waiting.is_none() => self.waiting = Some(failure),
+            Some(_) => {}
+        }
+    }
+
+    /// `file` was written after all, so a failure to is not worth coming back.
+    pub(super) fn written(&mut self, file: File) {
+        self.waiting
+            .take_if(|waiting| waiting.kind == Kind::Failure(file));
+    }
 }
 
 impl Elsewhere {
@@ -82,18 +140,18 @@ impl Elsewhere {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(after).await;
                 this.update(cx, |this, cx| {
-                    this.notice = None;
+                    this.notices.close();
                     cx.notify();
                 })
                 .ok();
             })
         });
-        self.notice = Some(notice);
+        self.notices.show(notice);
         cx.notify();
     }
 
     pub(super) fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
-        self.notice = None;
+        self.notices.close();
         self.notice_timer = None;
         cx.notify();
     }
@@ -103,8 +161,8 @@ impl Elsewhere {
     /// comes or goes. Wraps rather than truncates, since a path and an error
     /// seldom fit one line at the window's narrowest.
     pub(super) fn render_notice(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let notice = self.notice.as_ref()?;
-        let failure = notice.kind == Kind::Failure;
+        let notice = self.notices.up()?;
+        let failure = notice.failed();
         let action = notice.action.as_ref().map(|(label, run)| {
             let run = run.clone();
             Button::label("notice-action", label.clone())
@@ -165,5 +223,87 @@ impl Elsewhere {
                         .w(button::HEIGHT),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failure(file: File, text: &'static str) -> Notice {
+        Notice::new(Kind::Failure(file), text).action("retry", |_, _, _| {})
+    }
+
+    fn passing(text: &'static str) -> Notice {
+        Notice::new(Kind::Info, text).timeout(LINGER)
+    }
+
+    fn up(notices: &Notices) -> Option<&str> {
+        notices.up().map(|notice| notice.text.as_ref())
+    }
+
+    #[test]
+    fn a_failure_is_back_with_its_action_once_a_passing_notice_goes() {
+        let mut notices = Notices::default();
+        notices.show(failure(File::Saved, "can't save"));
+        // However many pass over it.
+        notices.show(passing("copied"));
+        notices.show(passing("copied again"));
+        assert_eq!(up(&notices), Some("copied again"));
+        notices.close();
+        assert_eq!(up(&notices), Some("can't save"));
+        assert!(notices.up().is_some_and(Notice::has_action));
+        // Read now, so it goes for good.
+        notices.close();
+        assert_eq!(up(&notices), None);
+    }
+
+    #[test]
+    fn a_passing_notice_is_replaced_for_good() {
+        let mut notices = Notices::default();
+        notices.show(passing("removed"));
+        notices.show(passing("copied"));
+        notices.close();
+        assert_eq!(up(&notices), None);
+    }
+
+    #[test]
+    fn a_newer_failure_replaces_an_older_one_even_while_it_waits() {
+        let mut notices = Notices::default();
+        notices.show(failure(File::Saved, "older"));
+        notices.show(passing("copied"));
+        notices.show(failure(File::Settings, "newer"));
+        assert_eq!(up(&notices), Some("newer"));
+        notices.close();
+        assert_eq!(up(&notices), None);
+    }
+
+    #[test]
+    fn a_failure_does_not_come_back_once_its_file_is_written() {
+        let mut notices = Notices::default();
+        notices.show(failure(File::Saved, "can't save"));
+        notices.show(passing("removed"));
+        notices.written(File::Settings);
+        assert!(notices.waiting.is_some());
+        notices.written(File::Saved);
+        assert_eq!(up(&notices), Some("removed"));
+        notices.close();
+        assert_eq!(up(&notices), None);
+    }
+
+    #[test]
+    fn a_reminder_waits_for_a_passing_notice_and_never_doubles() {
+        let mut notices = Notices::default();
+        notices.show(passing("copied"));
+        notices.remind(failure(File::Saved, "can't read"));
+        notices.remind(failure(File::Settings, "another"));
+        assert_eq!(up(&notices), Some("copied"));
+        notices.close();
+        assert_eq!(up(&notices), Some("can't read"));
+        notices.remind(failure(File::Settings, "another"));
+        notices.close();
+        assert_eq!(up(&notices), None);
+        notices.remind(failure(File::Saved, "can't read"));
+        assert_eq!(up(&notices), Some("can't read"));
     }
 }
