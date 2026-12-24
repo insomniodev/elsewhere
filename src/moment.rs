@@ -43,7 +43,8 @@ pub struct Moment {
 pub struct Answer {
     pub moment: Option<Moment>,
     /// The cities it finds, best first, by geonameid. The first is the
-    /// moment's place, if it names one.
+    /// moment's place, if it names one, but while its last word may yet be a
+    /// day: the moment is read without that word, and these with it.
     pub places: Vec<u32>,
 }
 
@@ -55,10 +56,10 @@ pub struct Answer {
 pub fn answer(query: &str, index: &SearchIndex, now: &Zoned, limit: usize) -> Answer {
     let whole = index.search(query, limit);
     let named =
-        named(query, index, limit).filter(|named| named.places.is_empty() || whole.is_empty());
+        named(query, index, limit).filter(|named| named.place.is_none() || whole.is_empty());
     let (moment, places) = match named {
-        Some(named) if named.places.is_empty() => (named.moment(now), whole),
-        Some(named) => (named.moment(now), named.places),
+        Some(named) if whole.is_empty() => (named.moment(now), named.places),
+        Some(named) => (named.moment(now), whole),
         // A place with a day but no time yet, or half of one, "lisbon fri" or
         // "lisbon 17:", is on its way to a moment: the place is found already.
         None if whole.is_empty() => (None, index.search(&untimed(query), limit)),
@@ -75,7 +76,8 @@ struct Named<'a> {
     /// The hour and the minute.
     time: (i8, i8),
     day: Option<Weekday>,
-    /// What its place finds, best first. Empty when it names none.
+    place: Option<&'a City>,
+    /// What the words beside the time and the day find, best first.
     places: Vec<&'a City>,
 }
 
@@ -83,13 +85,12 @@ impl Named<'_> {
     /// `None` when this machine does not know the place's zone, whose clock
     /// then says nothing.
     fn moment(&self, now: &Zoned) -> Option<Moment> {
-        let place = self.places.first();
-        let zone = match place {
+        let zone = match self.place {
             Some(city) => TimeZone::get(&city.timezone).ok()?,
             None => now.time_zone().clone(),
         };
         Some(Moment {
-            place: place.map(|city| city.geonameid),
+            place: self.place.map(|city| city.geonameid),
             said: resolve(self.time, self.day, &zone, now)?,
         })
     }
@@ -138,8 +139,7 @@ fn named<'a>(query: &str, index: &'a SearchIndex, limit: usize) -> Option<Named<
             .copied()
             .collect();
         let find = |words: &[Word]| find(words, index, limit);
-        let (day, places) = day_and_places(&rest, words.len() - 1, find)?;
-        Some(Named { time, day, places })
+        beside(time, &rest, words.len() - 1, find)
     })
 }
 
@@ -154,41 +154,62 @@ fn times<'a>(words: &'a [Word<'a>]) -> impl Iterator<Item = ((i8, i8), Range<usi
     })
 }
 
-/// The words left around a time: a day, a place, both or neither. `last` is
-/// where the text's last word stands, and `find` finds a place's name.
-fn day_and_places<'a>(
+/// `time` with what the words left around it name: a day, a place, both or
+/// neither. `last` is where the text's last word stands, and `find` finds a
+/// place's name.
+fn beside<'a>(
+    time: (i8, i8),
     rest: &[Word],
     last: usize,
     find: impl Fn(&[Word]) -> Option<Vec<&'a City>>,
-) -> Option<(Option<Weekday>, Vec<&'a City>)> {
+) -> Option<Named<'a>> {
     let without = |skip: usize| {
         let kept: Vec<Word> = rest.iter().filter(|(at, _)| *at != skip).copied().collect();
         find(&kept)
     };
+    let reads = |day, places: Vec<&'a City>| Named {
+        time,
+        day,
+        place: places.first().copied(),
+        places,
+    };
+    // A day still being typed, the "f" on the way to "5pm fri". It finds
+    // places too, but reading the moment in the first of them would take every
+    // view to Foshan's clock and back within a word.
+    let begun = rest
+        .last()
+        .filter(|(at, word)| *at == last && begins_day(word))
+        .map(|(at, _)| *at);
 
-    // All of it a place. A weekday may be a word of its name, "sun city", but
-    // only if the place found does have it, and never by itself.
-    if let Some(places) = find(rest) {
-        let mut days = rest.iter().filter(|(_, word)| weekday(word).is_some());
+    // All of it a place. A day may be a word of its name, "sun city", but only
+    // if the place found does have it, and never by itself. One only begun is
+    // no day beside a whole one: "satu m" is on the way to Satu Mare.
+    let whole = find(rest);
+    let dayless = rest.iter().all(|(_, word)| weekday(word).is_none());
+    let mut days = rest
+        .iter()
+        .filter(|(at, word)| weekday(word).is_some() || (dayless && begun == Some(*at)));
+    let is_place = whole.as_ref().is_some_and(|places| {
         let its = |word| places.first().is_some_and(|city| has_word(city, word));
-        if days.all(|(_, word)| rest.len() > 1 && its(word)) {
-            return Some((None, places));
-        }
+        days.all(|(_, word)| rest.len() > 1 && its(word))
+    });
+    if is_place {
+        return whole.map(|places| reads(None, places));
     }
     for (at, word) in rest {
         if let Some(day) = weekday(word)
             && let Some(places) = without(*at)
         {
-            return Some((Some(day), places));
+            return Some(reads(Some(day), places));
         }
     }
-    // A day still being typed, which would otherwise drop the moment for as
-    // long as it takes: the "f" on the way to "lisbon 5pm fri".
-    let (at, word) = rest.last()?;
-    if *at == last && begins_day(word) {
-        return Some((None, without(*at)?));
-    }
-    None
+    // The moment is what it was before the day was begun, over the places the
+    // word finds, should it turn out to be one of theirs.
+    let before = reads(None, without(begun?)?);
+    Some(match whole {
+        Some(places) => Named { places, ..before },
+        None => before,
+    })
 }
 
 /// The places `words` name, best first: none for no words, and `None` for
@@ -611,6 +632,38 @@ mod tests {
     }
 
     #[test]
+    fn a_day_being_typed_takes_the_moment_to_no_place_it_finds() {
+        for query in ["5pm f", "5pm fr", "5 pm f", "5pm s", "5pm mo", "17 m"] {
+            assert_eq!(read(query), says(None, "Tue 8 Dec 17:00"), "{query:?}");
+        }
+        assert_eq!(read("5pm fri"), says(None, "Fri 11 Dec 17:00"));
+        // Nor from the place it has to another: Maine starts with an "m" too.
+        assert_eq!(read("5pm lisbon, m"), says(Some(LISBON), "Tue 8 Dec 17:00"));
+        // They are there to pick meanwhile.
+        assert_eq!(places("5pm f"), [FRANKFURT, FRIDAY_HARBOR]);
+        assert_eq!(places("5pm mo"), [MON]);
+        assert_eq!(places("5pm lisbon, m"), [LISBON_MAINE]);
+    }
+
+    #[test]
+    fn a_word_that_can_be_no_day_is_a_places_from_its_first_letter() {
+        for (query, place, said) in [
+            // A letter that begins none, or rules them all out.
+            ("5pm l", LISBON, "Tue 8 Dec 17:00"),
+            ("5pm fra", FRANKFURT, "Tue 8 Dec 17:00"),
+            ("5pm frankfurt", FRANKFURT, "Tue 8 Dec 17:00"),
+            // Not the last word, so not being typed.
+            ("f 5pm", FRANKFURT, "Tue 8 Dec 17:00"),
+            ("fr 5pm", FRANKFURT, "Tue 8 Dec 17:00"),
+            // There is a day already.
+            ("5pm fri f", FRANKFURT, "Fri 11 Dec 17:00"),
+            ("fri 5pm f", FRANKFURT, "Fri 11 Dec 17:00"),
+        ] {
+            assert_eq!(read(query), says(Some(place), said), "{query:?}");
+        }
+    }
+
+    #[test]
     fn a_place_is_found_beside_a_time_that_is_not_whole() {
         for query in [
             "lisbon fri",
@@ -658,6 +711,17 @@ mod tests {
             ("mon repos mon 5pm", "Mon Repos Mon 17:00"),
             ("mon 5pm", "here Mon 17:00"),
             ("sat 9", "here Sat 09:00"),
+            // The way to a Friday and to Salta.
+            ("5pm f", "here Tue 17:00"),
+            ("5pm fr", "here Tue 17:00"),
+            ("5pm fri", "here Fri 17:00"),
+            ("5pm s", "here Tue 17:00"),
+            ("5pm sa", "here Tue 17:00"),
+            ("5pm salta", "Salta Tue 17:00"),
+            ("sun city 5pm s", "Sun City Tue 17:00"),
+            // Names with the beginning of a day in them.
+            ("5pm dai mo", "Dại Mỗ Wed 17:00"),
+            ("5pm satu m", "Satu Mare Tue 17:00"),
         ] {
             assert_eq!(read(query).as_deref(), Some(expected), "{query:?}");
         }
