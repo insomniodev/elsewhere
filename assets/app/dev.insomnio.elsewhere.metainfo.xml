@@ -19,7 +19,9 @@
     <ul>
       <li>Search over 60,000 cities and keep the ones you care about</li>
       <li>See them as a list, or on a world map with the night side shaded</li>
-      <li>Type a what-if time, or scroll over the map, to see the others follow</li>
+      <li>See each place's waking hours, and how many places are awake at once</li>
+      <li>Drag the time bar, or type a time such as "lisbon 5pm fri", to see every place then</li>
+      <li>Copy the times as text to paste into a message</li>
       <li>Works offline: city and time zone data are built in</li>
       <li>Fully usable from the keyboard</li>
     </ul>
