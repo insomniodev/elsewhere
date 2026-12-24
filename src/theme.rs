@@ -26,6 +26,9 @@ pub(crate) struct Palette {
     pub(crate) text_faint: u32,
     pub(crate) text_muted: u32,
     pub(crate) text: u32,
+    /// The hours along the map's foot: `text_faint`, but on light, where the
+    /// night shade under them would drop that below 4.5:1, a little darker.
+    pub(crate) zone_hour: u32,
     /// A row's day strip where its place is asleep: a step off `bg`.
     pub(crate) strip: u32,
     /// The stretch of a strip its place is awake.
@@ -61,6 +64,7 @@ pub(crate) const DARK: Palette = Palette {
     text_faint: 0x828997,
     text_muted: 0xabb2bf,
     text: 0xd7dae0,
+    zone_hour: 0x828997,
     strip: 0x171c25,
     awake: 0x4a5262,
     yellow: 0xebc275,
@@ -91,6 +95,7 @@ pub(crate) const LIGHT: Palette = Palette {
     text_faint: 0x5c6472,
     text_muted: 0x3f4755,
     text: 0x1e242e,
+    zone_hour: 0x4f5765,
     // Both as far from `bg` as on dark.
     strip: 0xe8ecf2,
     awake: 0x98a2b2,

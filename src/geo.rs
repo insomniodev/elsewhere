@@ -1,7 +1,9 @@
-//! The sun's position and the night side on a flat map. Degrees in and out,
-//! kept gpui-free so it can be tested.
+//! The sun's position, the night side and the nautical zones' clocks on a flat
+//! map. Degrees in and out, kept gpui-free so it can be tested.
 
 use jiff::Zoned;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 
 /// Degrees east and north, negative west and south.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -14,6 +16,9 @@ pub struct LonLat {
 /// and cutting it buys height for everywhere else.
 pub const NORTH: f64 = 84.0;
 pub const SOUTH: f64 = -56.0;
+
+/// Degrees of longitude to a nautical zone, and to an hour of the sun's way.
+pub const ZONE_STEP: f64 = 15.0;
 
 pub fn aspect() -> f64 {
     360.0 / (NORTH - SOUTH)
@@ -128,6 +133,64 @@ fn terminator(lon: f64, sun: LonLat) -> f64 {
     }
 }
 
+/// A nautical zone, as wide as the map shows of it, and what its clock says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ZoneHour {
+    /// The middle of what shows.
+    pub lon: f64,
+    pub width: f64,
+    pub hour: i8,
+}
+
+/// Every nautical zone's hour at an instant. Each is whole hours from UTC, so
+/// all of them share its minutes, and a zone keeps its hour until they run
+/// out: at 17:30 it is still 17. The last two are the halves, at the map's
+/// ends, of the zone that 180° splits, a day apart and so the same hour.
+pub fn zone_hours(at: &Zoned) -> impl Iterator<Item = ZoneHour> + use<> {
+    let utc = at.with_time_zone(TimeZone::UTC).hour();
+    let half = ZONE_STEP / 2.0;
+    (-11..=11)
+        .map(|offset: i8| (offset, f64::from(offset) * ZONE_STEP, ZONE_STEP))
+        .chain([
+            (-12, -180.0 + half / 2.0, half),
+            (12, 180.0 - half / 2.0, half),
+        ])
+        .map(move |(offset, lon, width)| ZoneHour {
+            lon,
+            width,
+            hour: (utc + offset).rem_euclid(24),
+        })
+}
+
+/// Where the date changes across the nautical zones at an instant.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DateLine {
+    pub lon: f64,
+    /// What it is just east of the line; west of it is still the day before.
+    pub date: Date,
+}
+
+/// The near edge of the zone whose day has just begun, which it is midnight's
+/// hour in. A zone's day begins all at once, so the line holds still through
+/// the hour and then goes one zone west, and from the last of them round to
+/// the map's other end. The date also changes at 180°, but that is the map's
+/// own edge.
+pub fn date_line(at: &Zoned) -> DateLine {
+    let utc = at.with_time_zone(TimeZone::UTC);
+    // At noon both halves of the split zone begin a day. Only the eastern
+    // one has another day beside it on the map.
+    let offset = match utc.hour() {
+        hour @ ..12 => -hour,
+        hour => 24 - hour,
+    };
+    DateLine {
+        lon: f64::from(offset) * ZONE_STEP - ZONE_STEP / 2.0,
+        date: utc
+            .with_time_zone(TimeZone::fixed(jiff::tz::offset(offset)))
+            .date(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,5 +301,113 @@ mod tests {
             &northern_winter[northern_winter.len() - 2..],
             &[p(180.0, 90.0), p(-180.0, 90.0)]
         );
+    }
+
+    /// The hour the zone `offset` hours from UTC shows, by where it is.
+    fn hour_in(offset: i8, at: &Zoned) -> i8 {
+        let lon = f64::from(offset) * ZONE_STEP;
+        zone_hours(at)
+            .find(|zone| (zone.lon - lon).abs() <= ZONE_STEP / 4.0)
+            .expect("a zone there")
+            .hour
+    }
+
+    #[test]
+    fn the_zones_cover_the_map_end_to_end() {
+        let mut zones: Vec<ZoneHour> = zone_hours(&at("2026-12-08T14:41:00Z", "UTC")).collect();
+        zones.sort_by(|a, b| a.lon.total_cmp(&b.lon));
+        let mut from = -180.0;
+        for zone in &zones {
+            assert_eq!(zone.lon - zone.width / 2.0, from, "{zone:?}");
+            from = zone.lon + zone.width / 2.0;
+        }
+        assert_eq!(from, 180.0);
+    }
+
+    #[test]
+    fn each_zone_shows_its_own_clocks_hour() {
+        // 09:41 in Guayaquil, itself on the meridian of its zone.
+        let now = at("2026-12-08T14:41:00Z", "America/Guayaquil");
+        for (offset, hour) in [
+            (-12, 2),
+            (-7, 7),
+            (-5, 9),
+            (0, 14),
+            (9, 23),
+            (10, 0),
+            (11, 1),
+            (12, 2),
+        ] {
+            assert_eq!(hour_in(offset, &now), hour, "{offset}");
+        }
+    }
+
+    #[test]
+    fn a_zone_keeps_its_hour_until_the_next_begins() {
+        // 17:00, 17:30 and 17:59 in Berlin, whose zone this is in winter.
+        for (instant, hour) in [
+            ("2026-12-11T16:00:00Z", 17),
+            ("2026-12-11T16:30:00Z", 17),
+            ("2026-12-11T16:59:59Z", 17),
+            ("2026-12-11T17:00:00Z", 18),
+        ] {
+            assert_eq!(hour_in(1, &at(instant, "Europe/Berlin")), hour, "{instant}");
+        }
+        // On the hour in New Delhi, which is on the half everywhere here.
+        let delhi = at("2026-12-11T17:00:00+05:30", "Asia/Kolkata");
+        assert_eq!((hour_in(5, &delhi), hour_in(6, &delhi)), (16, 17));
+    }
+
+    #[test]
+    fn the_date_line_runs_between_the_last_hour_and_the_first() {
+        for hour in 0..24 {
+            let now = at(&format!("2026-12-08T{hour:02}:20:00Z"), "UTC");
+            let line = date_line(&now);
+            let beside = |lon: f64| {
+                zone_hours(&now)
+                    .find(|zone| (zone.lon - lon).abs() < zone.width / 2.0)
+                    .expect("a zone there")
+                    .hour
+            };
+            let (west, east) = (beside(line.lon - 1.0), beside(line.lon + 1.0));
+            assert_eq!((west, east), (23, 0), "{hour}: {line:?}");
+        }
+    }
+
+    #[test]
+    fn the_date_line_names_the_day_that_begins_east_of_it() {
+        for (instant, lon, date) in [
+            // It is midnight's hour at 150°, where the 9th has begun.
+            ("2026-12-08T14:41:00Z", 142.5, "2026-12-09"),
+            ("2026-12-11T16:30:00Z", 112.5, "2026-12-12"),
+            // Into the new year.
+            ("2026-12-31T23:59:59Z", 7.5, "2027-01-01"),
+            ("2027-01-01T00:00:00Z", -7.5, "2027-01-01"),
+        ] {
+            let line = date_line(&at(instant, "UTC"));
+            assert_eq!((line.lon, line.date.to_string().as_str()), (lon, date));
+        }
+    }
+
+    #[test]
+    fn an_hour_moves_the_date_line_a_zone_west_and_round_the_maps_ends() {
+        let lon = |instant| date_line(&at(instant, "UTC")).lon;
+        assert_eq!(lon("2026-12-08T10:59:59Z"), -157.5);
+        assert_eq!(lon("2026-12-08T11:00:00Z"), -172.5);
+        // Off the west end, and the next day comes in at the east one.
+        let noon = date_line(&at("2026-12-08T12:00:00Z", "UTC"));
+        assert_eq!(
+            (noon.lon, noon.date.to_string().as_str()),
+            (172.5, "2026-12-09")
+        );
+        assert_eq!(lon("2026-12-08T13:00:00Z"), 157.5);
+    }
+
+    #[test]
+    fn the_date_line_reads_the_instant_not_the_zone() {
+        // Early on the 9th in Tokyo, while Guayaquil is on the 8th.
+        let tokyo = date_line(&at("2026-12-08T17:00:00Z", "Asia/Tokyo"));
+        let guayaquil = date_line(&at("2026-12-08T17:00:00Z", "America/Guayaquil"));
+        assert_eq!(tokyo, guayaquil);
     }
 }

@@ -73,8 +73,9 @@ fn twelve(hour: i8) -> (i8, &'static str) {
     (hour, half)
 }
 
-/// "09" or "9 am": an hour mark on the time bar's axis. Short, as the
-/// marks stand close; a bare "9" in 12-hour time could be either half's.
+/// "09" or "9 am": an hour on the time bar's axis or along the map's foot.
+/// Short, as the marks stand close; a bare "9" in 12-hour time could be either
+/// half's.
 pub fn hour_mark(hour: i8, format: Format) -> String {
     match format {
         Format::TwentyFour => format!("{hour:02}"),
@@ -86,8 +87,8 @@ pub fn hour_mark(hour: i8, format: Format) -> String {
 }
 
 /// "UTC", "+1", "−5", "+5:30" (U+2212 minus): the one notation for offsets
-/// everywhere. From UTC only for the map's nautical marks and here's own zone;
-/// everything else is from here, through `shift_detail`.
+/// everywhere. From UTC only for here's own zone; everything else is from
+/// here, through `shift_detail`.
 pub fn offset_label(offset: Offset) -> String {
     let seconds = offset.seconds();
     if seconds == 0 {

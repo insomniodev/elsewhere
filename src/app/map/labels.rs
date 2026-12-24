@@ -31,6 +31,16 @@ pub(super) struct Placed {
     pub leader: Option<(f32, f32)>,
 }
 
+/// What a dot takes up: its bounding square.
+pub(super) fn disc((x, y): (f32, f32), radius: f32) -> Slot {
+    Slot {
+        x: x - radius,
+        y: y - radius,
+        w: radius * 2.0,
+        h: radius * 2.0,
+    }
+}
+
 fn overlaps(a: &Slot, b: &Slot) -> bool {
     a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
 }
@@ -102,15 +112,7 @@ pub(super) fn place(
 ) -> Vec<Option<Placed>> {
     assert_eq!(dots.len(), sizes.len());
 
-    let discs: Vec<Slot> = dots
-        .iter()
-        .map(|&(x, y)| Slot {
-            x: x - radius,
-            y: y - radius,
-            w: radius * 2.0,
-            h: radius * 2.0,
-        })
-        .collect();
+    let discs: Vec<Slot> = dots.iter().map(|&dot| disc(dot, radius)).collect();
 
     let mut placed: Vec<Slot> = Vec::new();
     let mut leaders: Vec<((f32, f32), (f32, f32))> = Vec::new();
@@ -205,6 +207,27 @@ pub(super) fn place(
     }
 
     out
+}
+
+/// Where the label of an upright `line` goes, its top at `y`: `gap` to the
+/// right of the line, or to its left where that would leave `frame` or lie
+/// under one of `taken`. `None` where the left would too, as half a label
+/// reads as another, and for a line outside `frame`.
+pub(super) fn beside_line(
+    line: &Slot,
+    y: f32,
+    (w, h): (f32, f32),
+    gap: f32,
+    frame: &Slot,
+    taken: &[Slot],
+) -> Option<Slot> {
+    if !overlaps(line, frame) {
+        return None;
+    }
+    [line.right() + gap, line.x - gap - w]
+        .map(|x| Slot { x, y, w, h })
+        .into_iter()
+        .find(|slot| within(slot, frame) && !taken.iter().any(|other| overlaps(slot, other)))
 }
 
 #[cfg(test)]
@@ -417,15 +440,7 @@ mod tests {
         let radius = 5.0;
         let placed = place(&dots, &sizes, radius, 2.0, frame(200.0, 200.0));
 
-        let discs: Vec<Slot> = dots
-            .iter()
-            .map(|&(x, y)| Slot {
-                x: x - radius,
-                y: y - radius,
-                w: radius * 2.0,
-                h: radius * 2.0,
-            })
-            .collect();
+        let discs: Vec<Slot> = dots.iter().map(|&dot| disc(dot, radius)).collect();
 
         for slot in placed.into_iter().flatten() {
             for disc in &discs {
@@ -491,5 +506,58 @@ mod tests {
     #[test]
     fn empty_input_yields_empty_output() {
         assert_eq!(place(&[], &[], 5.0, 2.0, frame(100.0, 100.0)), Vec::new());
+    }
+
+    /// Where the label of a line from `x` starts, in a frame showing 100 to
+    /// 200.
+    fn beside(x: f32, taken: &[Slot]) -> Option<f32> {
+        let shown = Slot {
+            x: 100.0,
+            y: 0.0,
+            w: 100.0,
+            h: 100.0,
+        };
+        let line = Slot {
+            x,
+            y: 0.0,
+            w: 1.0,
+            h: 100.0,
+        };
+        beside_line(&line, 6.0, (30.0, 10.0), 4.0, &shown, taken).map(|slot| slot.x)
+    }
+
+    #[test]
+    fn a_lines_label_turns_to_its_other_side_at_the_frames_edge() {
+        assert_eq!(beside(150.0, &[]), Some(155.0));
+        // Flush with the edge, then past it.
+        assert_eq!(beside(165.0, &[]), Some(170.0));
+        assert_eq!(beside(166.0, &[]), Some(132.0));
+        // As long as any of the line shows.
+        assert_eq!(beside(199.5, &[]), Some(165.5));
+    }
+
+    #[test]
+    fn a_line_out_of_the_frame_has_no_label() {
+        // Though the label would show, whole or in part.
+        for x in [80.0, 99.0, 200.0, 230.0] {
+            assert_eq!(beside(x, &[]), None, "{x}");
+        }
+    }
+
+    #[test]
+    fn a_lines_label_keeps_out_from_under_what_is_there() {
+        let chip = |x: f32| Slot {
+            x,
+            y: 0.0,
+            w: 20.0,
+            h: 40.0,
+        };
+        assert_eq!(beside(150.0, &[chip(170.0)]), Some(116.0));
+        assert_eq!(beside(150.0, &[chip(170.0), chip(110.0)]), None);
+        let below = Slot {
+            y: 16.0,
+            ..chip(170.0)
+        };
+        assert_eq!(beside(150.0, &[below]), Some(155.0));
     }
 }

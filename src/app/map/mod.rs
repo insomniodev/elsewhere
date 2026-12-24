@@ -1,4 +1,5 @@
 //! The world is painted in one canvas; the saved cities are divs laid over it.
+mod date_line;
 mod labels;
 mod pins;
 
@@ -21,17 +22,16 @@ use crate::clock;
 use crate::geo::{self, LonLat};
 use crate::theme;
 
-const MERIDIAN_STEP: f64 = 15.0;
 /// Degrees of longitude. The terminator is gentle enough that this is well
 /// under a pixel of error at any window size.
 const NIGHT_STEP: f64 = 2.0;
 
 const ZONE_LINE_WIDTH: Pixels = px(1.);
-const OFFSET_SIZE: Pixels = px(10.);
-const OFFSET_LINE: Pixels = px(12.);
-const OFFSET_GAP: Pixels = px(2.);
-/// The least clear space between two offset labels.
-const OFFSET_ROOM: Pixels = px(3.);
+const HOUR_SIZE: Pixels = px(10.);
+const HOUR_LINE: Pixels = px(12.);
+const HOUR_GAP: Pixels = px(2.);
+/// The least clear space between two of the zones' hours.
+const HOUR_ROOM: Pixels = px(3.);
 const TICK: Pixels = px(3.);
 
 /// The sun has rays so it never reads as one of the cities' plain dots.
@@ -232,6 +232,8 @@ impl Elsewhere {
         let frame = self.map_frame.clone();
         let sought = self.map_sought.clone();
         let sun = geo::subsolar(now);
+        let hours = geo::zone_hours(now);
+        let format = self.format;
 
         canvas(
             move |bounds, window, _cx| {
@@ -320,22 +322,26 @@ impl Elsewhere {
                         Bounds::new(point(x - px(0.5), rect.bottom() - TICK), size(px(1.), TICK)),
                         rgb(theme::palette().surface_strong),
                     ));
-                    lon += MERIDIAN_STEP;
+                    lon += geo::ZONE_STEP;
                 }
 
                 // The bottom edge runs through open ocean, where the zones are
                 // the plain nautical ones.
                 let font = window.text_style().font();
-                let lines: Vec<_> = offset_marks()
-                    .map(|(lon, hours)| {
-                        let text = clock::offset_label(jiff::tz::offset(hours));
+                let lines: Vec<_> = hours
+                    .map(|zone| {
+                        let palette = theme::palette();
+                        let text = clock::hour_mark(zone.hour, format);
                         let run = TextRun {
                             len: text.len(),
                             font: font.clone(),
-                            // Muted rather than faint: the night shade is
-                            // painted over them, and on light it drops faint
-                            // below 4.5:1.
-                            color: rgb(theme::palette().text_muted).into(),
+                            // The day begins there.
+                            color: rgb(if zone.hour == 0 {
+                                palette.text_muted
+                            } else {
+                                palette.zone_hour
+                            })
+                            .into(),
                             background_color: None,
                             underline: None,
                             strikethrough: None,
@@ -343,33 +349,42 @@ impl Elsewhere {
                         let line =
                             window
                                 .text_system()
-                                .shape_line(text.into(), OFFSET_SIZE, &[run], None);
-                        (lon, hours, line)
+                                .shape_line(text.into(), HOUR_SIZE, &[run], None);
+                        (zone, line)
                     })
                     .collect();
-                // A short map is narrow too, with too little room for every
-                // hour, so it marks every other one rather than run them
-                // together.
                 let widest = lines
                     .iter()
-                    .map(|(_, _, line)| line.width)
+                    .map(|(_, line)| line.width)
                     .max()
                     .unwrap_or_default();
-                let every = if rect.size.width / 24. < widest + OFFSET_ROOM {
-                    2
-                } else {
-                    1
-                };
-                for (lon, hours, line) in lines {
-                    if hours % every != 0 {
+                let fits =
+                    |degrees: f64| rect.size.width * (degrees / 360.) as f32 >= widest + HOUR_ROOM;
+                // A short map is narrow too, with too little room for every
+                // hour, so it marks every other one rather than run them
+                // together: the even ones, midnight always among them.
+                let every = if fits(geo::ZONE_STEP) { 1 } else { 2 };
+                let shown = window.content_mask().bounds;
+                for (zone, line) in lines {
+                    // The halves at the map's ends have half the room, too
+                    // little for a twelve-hour clock's.
+                    let cramped = zone.width < geo::ZONE_STEP && !fits(zone.width);
+                    if cramped || zone.hour % every != 0 {
                         continue;
                     }
-                    // ±12 straddle the map's ends, so they are kept inside.
-                    let left = (at(LonLat { lon, lat: 0.0 }).x - line.width / 2.)
-                        .clamp(rect.left(), (rect.right() - line.width).max(rect.left()));
-                    let origin = point(left, rect.bottom() - TICK - OFFSET_GAP - OFFSET_LINE);
+                    let middle = at(LonLat {
+                        lon: zone.lon,
+                        lat: 0.0,
+                    });
+                    let left = middle.x - line.width / 2.;
+                    // One the view cuts is left out, as half of a "12" reads
+                    // as another hour.
+                    if left < shown.left() || left + line.width > shown.right() {
+                        continue;
+                    }
+                    let origin = point(left, rect.bottom() - TICK - HOUR_GAP - HOUR_LINE);
                     // A label that fails to paint is only a label missing.
-                    line.paint(origin, OFFSET_LINE, TextAlign::Left, None, window, cx)
+                    line.paint(origin, HOUR_LINE, TextAlign::Left, None, window, cx)
                         .ok();
                 }
 
@@ -511,34 +526,12 @@ fn rays(centre: Point<Pixels>) -> Option<Path> {
     builder.build().ok()
 }
 
-/// Each label sits mid nautical zone, on a meridian tick, except ±12, which
-/// share the zone split by the date line.
-fn offset_marks() -> impl Iterator<Item = (f64, i8)> {
-    let half = MERIDIAN_STEP / 4.0;
-    (-11..=11)
-        .map(|hours: i8| (f64::from(hours) * MERIDIAN_STEP, hours))
-        .chain([(-180.0 + half, -12), (180.0 - half, 12)])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn close(got: Pixels, want: f32) -> bool {
         (f32::from(got) - want).abs() < 0.01
-    }
-
-    #[test]
-    fn marks_each_offset_inside_its_nautical_zone() {
-        let marks: Vec<(f64, i8)> = offset_marks().collect();
-        assert_eq!(marks.len(), 25);
-        for (lon, hours) in marks {
-            let centre = f64::from(hours) * MERIDIAN_STEP;
-            assert!(
-                (lon - centre).abs() <= MERIDIAN_STEP / 2.0 && (-180.0..=180.0).contains(&lon),
-                "{hours} is marked at {lon}"
-            );
-        }
     }
 
     #[test]

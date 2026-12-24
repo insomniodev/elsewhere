@@ -481,17 +481,20 @@ impl Elsewhere {
             .child(self.render_strip(Some(zone), now))
     }
 
-    /// A reading's box, around its digits, in the color of its state: a held
-    /// time is amber and a live one plain, and either steps back where it is
-    /// asleep.
-    fn time_box(&self, awake: bool) -> Div {
+    /// The color of a place's time in every view: a held one is amber and a
+    /// live one plain, and either steps back where it is asleep.
+    pub(super) fn time_color(&self, awake: bool) -> u32 {
         let palette = theme::palette();
-        let color = match (self.reads_held(), awake) {
+        match (self.reads_held(), awake) {
             (false, true) => palette.text,
             (false, false) => palette.text_faint,
             (true, true) => palette.yellow,
             (true, false) => palette.yellow_dim,
-        };
+        }
+    }
+
+    /// A reading's box, around its digits.
+    fn time_box(&self, awake: bool) -> Div {
         div()
             .relative()
             // The text input's, so the digits hold still when the editor
@@ -501,7 +504,7 @@ impl Elsewhere {
             .line_height(TIME_LINE)
             .rounded_md()
             .when_some(self.mono.clone(), Styled::font_family)
-            .text_color(rgb(color))
+            .text_color(rgb(self.time_color(awake)))
     }
 
     /// The place's waking day under its line, over the 24 hours every strip

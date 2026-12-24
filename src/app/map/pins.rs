@@ -7,7 +7,7 @@ use gpui::{
 };
 use jiff::Zoned;
 
-use super::labels;
+use super::{date_line, labels};
 use crate::app::focus::keyboard_only;
 use crate::app::here::tag;
 use crate::app::row::REMOVE_SMALL;
@@ -16,6 +16,7 @@ use crate::app::{Elsewhere, Remove};
 use crate::clock;
 use crate::geo::{self, LonLat};
 use crate::theme;
+use crate::waking;
 
 /// The radius is what the label placement keeps clear.
 const DOT: Pixels = px(7.);
@@ -72,6 +73,8 @@ struct Marker {
     day: Option<String>,
     /// Only a resolved zone can anchor a pin, as in the list.
     known: bool,
+    /// One whose zone is unknown counts as awake, as its row does.
+    awake: bool,
     /// Here, whether a saved city or the zone's seat.
     home: bool,
 }
@@ -100,9 +103,9 @@ impl Marker {
 }
 
 impl Elsewhere {
-    /// Leaders first, then labels, then dots, so a dot is never buried under
-    /// a label nor a label under a line. Empty until the canvas has measured
-    /// itself.
+    /// The date line first, then leaders, labels and dots, so a dot is never
+    /// buried under a label nor a label under a line. Empty until the canvas
+    /// has measured itself.
     pub(super) fn render_pins(
         &self,
         saved: &[u32],
@@ -129,7 +132,17 @@ impl Elsewhere {
         let placed = labels::place(&dots, &sizes, RADIUS, LABEL_GAP, frame, &LABEL_REACHES);
 
         let origin = rect.origin;
-        let mut elements: Vec<AnyElement> = Vec::with_capacity(markers.len() * 2 + 1);
+        let mut elements: Vec<AnyElement> = Vec::with_capacity(markers.len() * 2 + 2);
+        // The labels have the first pick of the room, so that the places hold
+        // still as the line moves past them.
+        let discs = dots.iter().map(|&dot| labels::disc(dot, RADIUS));
+        let taken = placed.iter().flatten().map(|placed| placed.slot);
+        elements.push(date_line::render(
+            geo::date_line(self.read_at(now)),
+            rect,
+            frame,
+            taken.chain(discs).collect(),
+        ));
         let leaders: Vec<(Point<Pixels>, Point<Pixels>)> = markers
             .iter()
             .zip(&placed)
@@ -169,6 +182,7 @@ impl Elsewhere {
     /// the zone, goes first: it is the reader's place. A guest goes last, so
     /// the others hold still as it comes and goes.
     fn markers(&self, saved: &[u32], now: &Zoned, size: Size<Pixels>) -> Vec<Marker> {
+        let at = self.read_at(now).timestamp();
         // At the zone's seat, so a zone no saved city is in still gets one;
         // a zone no city keeps has nowhere to go, and the list carries here
         // alone.
@@ -190,6 +204,7 @@ impl Elsewhere {
                     time: reading.time,
                     day: reading.day,
                     known: true,
+                    awake: waking::is_awake(&self.here.zone, at),
                     home: true,
                 }
             });
@@ -216,6 +231,7 @@ impl Elsewhere {
                 time,
                 day,
                 known,
+                awake: zone.is_none_or(|zone| waking::is_awake(zone, at)),
                 home,
             }
         });
@@ -362,9 +378,7 @@ impl Elsewhere {
                 })
                 .text_size(time_size())
                 .when_some(self.mono.clone(), Styled::font_family)
-                .when(self.reads_held(), |cell| {
-                    cell.text_color(rgb(theme::palette().yellow))
-                })
+                .text_color(rgb(self.time_color(marker.awake)))
                 .child(marker.time.clone())
                 .when_some(editable, |cell, geonameid| {
                     cell.cursor_pointer()
@@ -437,7 +451,11 @@ impl Elsewhere {
                     .truncate()
                     .text_size(name_size())
                     .line_height(px(NAME_LINE))
-                    .text_color(rgb(theme::palette().text_muted))
+                    .text_color(rgb(if marker.awake {
+                        theme::palette().text_muted
+                    } else {
+                        theme::palette().text_faint
+                    }))
                     .tooltip(Tooltip::text(marker.tip.clone()))
                     .child(marker.name.clone()),
             )
