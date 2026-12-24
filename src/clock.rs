@@ -246,16 +246,15 @@ pub fn grid_date(date: Date, today: Date) -> String {
     }
 }
 
-/// "Fri 11 Dec · 17:30 in Berlin": a held moment in full. `said` is in the
-/// clock it was named in, `place` whose clock that is; `None` is here's.
-/// Always dated, as the date there need not be today's here.
-pub fn moment(said: &Zoned, place: Option<&str>, format: Format) -> String {
-    let date = dated(said.date());
+/// "Fri 11 Dec · 17:30" and "in Berlin": a held moment, and whose clock it is
+/// in, apart so that a narrow window can cut the place and never the time.
+/// `said` is in the clock it was named in, `place` whose clock that is; `None`
+/// is here's. Always dated, as the date there need not be today's here.
+pub fn moment(said: &Zoned, place: Option<&str>, format: Format) -> (String, String) {
     let time = reading(said, said.time_zone(), format).time;
-    match place {
-        Some(place) => format!("{date} · {time} in {place}"),
-        None => format!("{date} · {time} here"),
-    }
+    let when = format!("{} · {time}", dated(said.date()));
+    let whose = place.map_or_else(|| "here".to_string(), |place| format!("in {place}"));
+    (when, whose)
 }
 
 /// When `zone`'s wall clock reads `text` on the day `reference` reads over
@@ -631,17 +630,18 @@ mod tests {
         // 21:00 on the 8th in Guayaquil, already 11:00 on the 9th in Tokyo.
         let evening = at("2026-12-09T02:00:00Z", "America/Guayaquil");
         let there = evening.with_time_zone(zone("Asia/Tokyo"));
+        let pair = |when: &str, whose: &str| (when.to_string(), whose.to_string());
         assert_eq!(
             moment(&there, Some("Tokyo"), Format::TwentyFour),
-            "Wed 9 Dec · 11:00 in Tokyo"
+            pair("Wed 9 Dec · 11:00", "in Tokyo")
         );
         assert_eq!(
             moment(&evening, None, Format::TwentyFour),
-            "Tue 8 Dec · 21:00 here"
+            pair("Tue 8 Dec · 21:00", "here")
         );
         assert_eq!(
             moment(&evening, None, Format::Twelve),
-            "Tue 8 Dec · 9:00 pm here"
+            pair("Tue 8 Dec · 9:00 pm", "here")
         );
     }
 

@@ -10,6 +10,7 @@ use jiff::tz::TimeZone;
 
 use super::Elsewhere;
 use super::button::Button;
+use super::tooltip::Tooltip;
 use crate::clock::{self, Format};
 use crate::theme;
 use crate::waking::{self, Mark};
@@ -20,6 +21,11 @@ const TRACK: Pixels = px(34.);
 
 /// The header's inset, which lines it up with the rows' names and times.
 const INSET: Pixels = px(8.);
+/// The least room between the header's parts.
+const HEADER_GAP: Pixels = px(10.);
+
+/// What the live header calls the moment.
+const NOW: &str = "now";
 
 /// The track's foot, which the axis' labels have to themselves, and the room
 /// over it that everyone awake fills.
@@ -46,6 +52,24 @@ const BUTTON_PAD: Pixels = px(7.);
 /// The same live or held, so the map above holds still as a moment is held.
 pub(super) fn height() -> Pixels {
     HEADER + GAP + TRACK
+}
+
+/// The header's words, apart, as each gives way differently.
+struct Header {
+    when: String,
+    /// Whose clock a held moment is in; live, it is here's and goes unsaid.
+    whose: Option<String>,
+    awake: String,
+}
+
+impl Header {
+    fn in_full(&self) -> String {
+        let Header { when, whose, awake } = self;
+        match whose {
+            Some(whose) => format!("{when} {whose} · {awake}"),
+            None => format!("{when} · {awake}"),
+        }
+    }
 }
 
 impl Elsewhere {
@@ -82,9 +106,26 @@ impl Elsewhere {
             .child(self.render_track(&said, &places))
     }
 
+    fn header(&self, said: &Zoned, places: &[Option<&TimeZone>]) -> Header {
+        let (when, whose) = if self.pinned.is_some() {
+            let place = self.anchor().map(|(city, _)| city.name.as_str());
+            let (when, whose) = clock::moment(said, place, self.format);
+            (when, Some(whose))
+        } else {
+            (format!("{NOW} · {}", clock::dated(said.date())), None)
+        };
+        let awake = waking::count(places, said.timestamp());
+        Header {
+            when,
+            whose,
+            awake: format!("{awake} of {} awake", places.len()),
+        }
+    }
+
     /// The header. Always dated, held or not: the rows' day tags are told
-    /// from this date. In a narrow window it gives way before the count and
-    /// the way back do.
+    /// from this date. In a narrow window the count goes first, then the end
+    /// of the place's name; the time and the way back are never cut. The
+    /// tooltip says whatever went.
     fn render_moment(
         &self,
         said: &Zoned,
@@ -93,35 +134,58 @@ impl Elsewhere {
     ) -> impl IntoElement + use<> {
         let palette = theme::palette();
         let held = self.pinned.is_some();
-        let moment = div().flex_1().min_w_0().truncate();
-        let moment = if held {
-            let place = self.anchor().map(|(city, _)| city.name.as_str());
-            moment
-                .text_color(rgb(palette.yellow))
-                .child(clock::moment(said, place, self.format))
+        let Header { when, whose, awake } = self.header(said, places);
+        let when = if held {
+            StyledText::new(when)
         } else {
-            let now = "now";
-            let text = format!("{now} · {}", clock::dated(said.date()));
-            moment.text_color(rgb(palette.text_muted)).child(
-                StyledText::new(text).with_highlights([(0..now.len(), rgb(palette.blue).into())]),
-            )
+            StyledText::new(when).with_highlights([(0..NOW.len(), rgb(palette.blue).into())])
         };
-        let awake = waking::count(places, said.timestamp());
+        let moment = div()
+            .id("moment")
+            .min_w_0()
+            .flex()
+            .flex_row()
+            .text_color(rgb(if held {
+                palette.yellow
+            } else {
+                palette.text_muted
+            }))
+            .tooltip(Tooltip::live(cx.entity(), |this| {
+                let said = this.said(&this.shown());
+                this.header(&said, &this.places()).in_full().into()
+            }))
+            .child(div().flex_none().child(when))
+            .children(whose.map(|whose| div().min_w_0().truncate().child(format!(" {whose}"))));
         div()
             .h(HEADER)
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(10.))
+            .gap(HEADER_GAP)
             .px(INSET)
             .text_xs()
             .line_height(HEADER)
-            .child(moment)
             .child(
+                // One line high and free to wrap, so a count without room for
+                // all of it lands on a second line, out of sight, and leaves
+                // the first to the moment.
                 div()
-                    .flex_none()
-                    .text_color(rgb(palette.text_faint))
-                    .child(format!("{awake} of {} awake", places.len())),
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .justify_between()
+                    .gap_x(HEADER_GAP)
+                    .child(moment)
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(rgb(palette.text_faint))
+                            .child(awake),
+                    ),
             )
             .when(held, |header| {
                 header.child(

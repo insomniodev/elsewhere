@@ -40,8 +40,10 @@ impl Tooltip {
 }
 
 impl Render for Tooltip {
-    fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         div()
+            // Wraps where the window is too narrow for it, which would cut it.
+            .max_w(window.viewport_size().width)
             .px_1p5()
             .py_0p5()
             .rounded_md()
