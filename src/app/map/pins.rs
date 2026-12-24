@@ -24,7 +24,7 @@ const RADIUS: f32 = 3.5;
 /// What takes the pointer for a dot: far easier to hit than the dot drawn.
 const HIT: Pixels = px(20.);
 
-const LABEL_GAP: f32 = 3.0;
+const LABEL_GAP: f32 = 4.5;
 /// How far from its dot a label may be set, nearest first, when a crowd
 /// leaves no room beside it. Past the last the label is hidden: a longer
 /// leader would be harder to follow than the dot's tooltip is to find.
@@ -37,7 +37,9 @@ const LEADER_WIDTH: Pixels = px(1.);
 const TIME_LINE: f32 = 16.0;
 const NAME_LINE: f32 = 14.0;
 const CHIP_PAD_X: f32 = 5.0;
-const CHIP_PAD_Y: f32 = 2.0;
+const CHIP_PAD_TOP: f32 = 2.0;
+/// More than over the time, whose line has room of its own above the digits.
+const CHIP_PAD_BOTTOM: f32 = 4.0;
 const CHIP_EDGE: f32 = 1.0;
 /// Every chip's, so they read as one set whatever their names: room for a
 /// long name or a twelve-hour time with its day. A longer name is cut with
@@ -98,7 +100,7 @@ impl Marker {
         } else {
             0.0
         };
-        TIME_LINE + NAME_LINE + third + 2.0 * (CHIP_PAD_Y + CHIP_EDGE)
+        TIME_LINE + NAME_LINE + third + CHIP_PAD_TOP + CHIP_PAD_BOTTOM + 2.0 * CHIP_EDGE
     }
 }
 
@@ -429,7 +431,8 @@ impl Elsewhere {
             .flex_col()
             .items_start()
             .px(px(CHIP_PAD_X))
-            .py(px(CHIP_PAD_Y))
+            .pt(px(CHIP_PAD_TOP))
+            .pb(px(CHIP_PAD_BOTTOM))
             .border_1()
             .border_color(rgb(theme::palette().surface_strong))
             .rounded_sm()

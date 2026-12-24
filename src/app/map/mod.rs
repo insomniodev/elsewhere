@@ -13,6 +13,7 @@ use gpui::{
 };
 use jiff::Zoned;
 
+use super::corners::corners;
 use super::footer::FOOTER_HEIGHT;
 use super::here::hint_over;
 use super::scrollbar::scrollbar;
@@ -72,6 +73,13 @@ pub(super) struct Layout {
 impl Layout {
     fn overflows(&self) -> bool {
         self.rect.size.width > self.viewport.width
+    }
+
+    /// The part of the viewport the map fills, however it is panned: short of
+    /// the map's own foot under a notice, and of the viewport's sides in a
+    /// window wider than the world.
+    fn filled(&self) -> Bounds<Pixels> {
+        Bounds::new(point(px(0.), px(0.)), self.viewport).intersect(&self.rect)
     }
 
     /// Whether `x`, a share of the world's width, is in the viewport while
@@ -165,6 +173,22 @@ impl Elsewhere {
                             Axis::Horizontal,
                             px(2.),
                         )),
+                )
+            })
+            // Outside the scroller, so they hold still as the map pans, and
+            // after all it holds, so the dots and labels end there too. Not
+            // clipped: a world narrower than the view may end part way into a
+            // pixel, which the frame then covers.
+            .when_some(layout, |map, layout| {
+                let filled = layout.filled();
+                map.child(
+                    div()
+                        .absolute()
+                        .left(filled.left())
+                        .top(filled.top())
+                        .w(filled.size.width)
+                        .h(filled.size.height)
+                        .child(corners()),
                 )
             })
             .when(empty, |map| map.child(hint_over(div().inset_0())))
@@ -558,6 +582,23 @@ mod tests {
             viewport: size(px(400.), px(350.)),
             rect: Bounds::new(point(px(0.), px(0.)), size(px(1000.), px(350.))),
         }
+    }
+
+    #[test]
+    fn the_map_fills_the_viewport_up_to_its_own_edges() {
+        let filled = |viewport, x, width| {
+            let rect = Bounds::new(point(px(x), px(0.)), size(px(width), px(350.)));
+            Layout { viewport, rect }.filled()
+        };
+        let all = |width, height| Bounds::new(point(px(0.), px(0.)), size(px(width), px(height)));
+        assert_eq!(filled(size(px(400.), px(350.)), 0., 1000.), all(400., 350.));
+        // A notice takes some of the viewport's height but none of the map's.
+        assert_eq!(filled(size(px(400.), px(310.)), 0., 1000.), all(400., 310.));
+        // A window wider than the world shows all of it.
+        assert_eq!(
+            filled(size(px(1200.), px(350.)), 100., 1000.),
+            Bounds::new(point(px(100.), px(0.)), size(px(1000.), px(350.)))
+        );
     }
 
     /// Whether `x` is in view once `frame` is mid-viewport.

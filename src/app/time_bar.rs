@@ -15,6 +15,7 @@ use jiff::Zoned;
 use jiff::tz::TimeZone;
 
 use super::button::Button;
+use super::corners::corners;
 use super::tooltip::Tooltip;
 use super::{Elsewhere, dragged};
 use crate::clock::{self, Format};
@@ -37,8 +38,6 @@ const NOW: &str = "now";
 /// over it that everyone awake fills.
 const BAND: Pixels = px(14.);
 const EVERYONE: Pixels = px(20.);
-
-const CORNER: Pixels = px(6.);
 
 const LABEL: Pixels = px(10.);
 const LABEL_LINE: Pixels = px(12.);
@@ -507,17 +506,7 @@ impl Elsewhere {
             .child(axis(window.axis(said.time_zone()), self.format))
             .children(peek)
             .child(self.playhead().top_0().bottom_0())
-            // gpui clips to a rectangle, so the corners are rounded by laying
-            // the window's color over them: a frame just outside the track,
-            // of which only its inner corners show.
-            .child(
-                div()
-                    .absolute()
-                    .inset(-CORNER)
-                    .border(CORNER)
-                    .rounded(CORNER * 2.)
-                    .border_color(rgb(palette.bg)),
-            )
+            .child(corners())
             .child(self.watch(cx))
     }
 

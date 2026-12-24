@@ -10,6 +10,7 @@ use jiff::tz::TimeZone;
 use jiff::{RoundMode, Span, Unit, Zoned, ZonedRound};
 
 mod button;
+mod corners;
 mod drag;
 mod focus;
 mod footer;
